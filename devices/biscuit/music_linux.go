@@ -501,6 +501,9 @@ func (d *biscuitControls) Handle(ctx context.Context, c *esphome.Conn, msg proto
 			d.microphone.Subscribe(c)
 		}
 	case *api.ExecuteServiceRequest:
+		if v.Key == firmwareHealthKey {
+			return d.firmwareHealth(c, v)
+		}
 		if d.management != nil {
 			if err := d.management.execute(ctx, c, v); err != nil {
 				return err

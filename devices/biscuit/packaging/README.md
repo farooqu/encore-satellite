@@ -37,6 +37,19 @@ and version and that mute is unchanged before any fastboot round trip.
 For read-only verification, never use `set_active`, `flash`, or `erase`; a normal
 reboot into a *pending* slot can consume a boot attempt.
 
+Native OTA confirmation checks whether the new boot remains manageable, not
+whether it can hear or speak. After base startup, the Dot checks Wi-Fi
+association and calls a dedicated read-only action on its encrypted ESPHome
+API using the saved pairing key. The action bypasses audio and requires a
+valid local update revision record; every sample over 30 seconds must report
+the running firmware version. This does not prove LAN access from another
+host, HA reconnect, release feed access, a new download, or voice. If the
+voice runtime exits with an error, a paired native
+installation serves Wi-Fi and firmware controls on the same authenticated API,
+without advertising audio controls. A runtime stuck before it opens that API
+can still fail the trial. The watchdog deadline is unchanged. Qualify HA and
+voice separately before Stable promotion.
+
 ## Private persistent ARM64 starter
 
 ```sh
@@ -258,6 +271,37 @@ A reinstall or reset does not count. Until this run passes, live upgrade
 compatibility is unverified. A signed private second version can exercise the
 intended public path; actual private-to-public qualification requires real
 public release bytes and trust.
+
+### Read provisioning and native trial diagnostics
+
+Biscuit records Improv and native A/B trial milestones by default. First-boot
+Improv runs under `enrollment`, not `app`; its live log is
+`/run/encore/services/enrollment/output.log`. Look for `dot: improv` events
+for the Action authorization window, accepted or rejected Wi-Fi settings,
+association, IPv4, and the join result. `supplicant_reconfigured` means the
+supplicant accepted the reconfigure request, not that it associated. The new
+events do not include Wi-Fi settings, addresses or Bluetooth peer identifiers.
+
+For native trials, look for `encore native-ota:` in `dmesg` or the system boot
+log. Distinguish `watchdog_armed`, `firmware_management_stable_requesting_confirmation`,
+`slot_confirmed` (boot control accepted), and `watchdog_disarmed`. Voice errors
+and entry to management-only mode are recorded separately in the app log. A
+confirmation error, marker error, or watchdog deadline has a separate event.
+`firmware_management_probe_failed` records a fixed `reason` when the failure
+changes or returns after a successful sample. For example, `wifi_not_ready`,
+`management_handshake_failed`, and `revision_state_unavailable` distinguish
+Wi-Fi readiness, encrypted session setup, and local update state. Unrecognized
+output becomes `probe_failed`; raw probe output is not retained.
+A missing event is not proof that the step did not run: a failure before base
+startup, inaccessible `/data`, or an abrupt reset can prevent the collector
+from saving the latest records.
+Read `dmesg` over live USB serial if the trial never reaches the collector.
+
+On installed ARM64 systems, bounded boot logs keep `current` and `previous`
+under `/data/encore/diagnostics/enrollment/` and
+`/data/encore/diagnostics/system/`, with a `boot-id` alongside each retained log.
+After fallback, compare those IDs; the failed trial may be under `previous`.
+The loggers do not change any health decision or update timeout.
 
 ## Build locally
 

@@ -173,6 +173,75 @@ fi
                 self.assertEqual((store / "highest-revision").read_text(), "24\n")
                 self.assertEqual((self.root / "events").exists(), not healthy)
 
+    def test_native_trial_requires_firmware_management_not_voice_readiness(self):
+        self.script("tools/sleep", '''
+read -r now idle < "$ROOT/uptime"
+printf '%s 0\n' "$((now + $1))" > "$ROOT/uptime"
+''')
+        probe = self.script("tools/encore-satellite", '''
+[ "$1" = --check-ota-management ] || exit 2
+read -r now idle < "$ROOT/uptime"
+case "$MODE" in
+  failed)
+    if [ "$now" -lt 120 ]; then echo wifi_not_ready
+    elif [ "$now" -lt 140 ]; then echo revision_state_unavailable
+    else echo 'unexpected private detail'; fi
+    exit 1;;
+  lost) [ "$now" -lt 125 ] || { echo management_connect_failed; exit 1; };;
+  recovered)
+    case "$now" in 100|105|125) echo management_connect_failed; exit 1;; esac;;
+  late) [ "$now" -ge 275 ];;
+esac
+''')
+        verifier = self.script("tools/arm64-verify", 'echo "$1 $(cat "$ROOT/uptime")" >> "$ROOT/events"\n')
+        source = self.relocated((package.HERE / "health").read_text())
+        source = source.replace("/usr/local/bin/arm64-verify", str(verifier))
+        source = source.replace("/usr/local/bin/encore-satellite", str(probe))
+        source = source.replace("/proc/uptime", str(self.root / "uptime"))
+        source = source.replace("> /dev/kmsg", '>> "$KMSG"')
+        script = self.script("native-health", source)
+        run = self.root / "run/encore"
+        (run / "slot").write_text("b\n")
+        (run / "native-ab").touch()
+        (run / "native-watchdog-armed").touch()
+        for mode in ("audio-unavailable", "failed", "lost", "recovered", "late", "base-missing", "log-unavailable"):
+            with self.subTest(mode=mode):
+                events, log = self.root / "events", self.root / "kmsg"
+                events.unlink(missing_ok=True)
+                log.unlink(missing_ok=True)
+                (self.root / "uptime").write_text("100 0\n")
+                (run / "ready").unlink(missing_ok=True)
+                if mode in ("failed", "lost"):
+                    (run / "ready").write_text(f"{os.getpid()}\n")
+                (run / "base-ready").unlink(missing_ok=True)
+                if mode != "base-missing":
+                    (run / "base-ready").touch()
+                result = subprocess.run(["sh", str(script), "supervised"], timeout=10,
+                                        env={**self.env, "MODE": mode,
+                                             "KMSG": str(self.root if mode == "log-unavailable" else log)})
+                confirmed = mode in ("audio-unavailable", "recovered", "late", "log-unavailable")
+                self.assertEqual(result.returncode, 0 if confirmed else 1)
+                expected = f"native-confirm {dict(recovered=160, late=305).get(mode, 130)} 0\n"
+                self.assertEqual(events.read_text() if events.exists() else "", expected if confirmed else "")
+                if mode != "log-unavailable":
+                    messages = log.read_text()
+                    self.assertIn("encore native-ota: waiting_for_firmware_management", messages)
+                    last = "firmware_management_stable_requesting_confirmation" if confirmed else (
+                        "base_not_ready_before_health_deadline" if mode == "base-missing"
+                        else "firmware_management_not_ready_before_health_deadline")
+                    self.assertTrue(messages.endswith(f"encore native-ota: {last}\n"), messages)
+                    self.assertEqual("firmware_management_readiness_lost" in messages, mode in ("lost", "recovered"))
+                    reasons = [line.split(" reason=", 1)[1] for line in messages.splitlines()
+                               if "firmware_management_probe_failed reason=" in line]
+                    self.assertEqual(reasons, {
+                        "failed": ["wifi_not_ready", "revision_state_unavailable", "probe_failed"],
+                        "lost": ["management_connect_failed"],
+                        "recovered": ["management_connect_failed", "management_connect_failed"],
+                        "late": ["probe_failed"],
+                        "base-missing": ["base_not_ready"],
+                    }.get(mode, []))
+                    self.assertNotIn("unexpected private detail", messages)
+
     def test_held_candidate_neither_commits_nor_spends_health_budget_until_armed(self):
         self.script("tools/sync", "exit 0\n")
         self.script("tools/reboot", 'echo reboot >> "$ROOT/events"\n')

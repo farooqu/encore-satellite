@@ -113,29 +113,39 @@ func (u *linuxUpdates) loadSelection(defaultChannel string) error {
 	return nil
 }
 
-func newARM64Updates(selectionPath, manifestPath string) (*linuxUpdates, error) {
+type arm64Boot struct {
+	linuxupdate.Manifest
+	UpdateChannels bool `json:"update_channels"`
+}
+
+func loadARM64Boot(manifestPath string) (arm64Boot, string, error) {
+	var boot arm64Boot
 	b, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return nil, err
-	}
-	var boot struct {
-		linuxupdate.Manifest
-		UpdateChannels bool `json:"update_channels"`
+		return boot, "", err
 	}
 	if err = json.Unmarshal(b, &boot); err != nil {
-		return nil, err
+		return boot, "", err
 	}
-	m := boot.Manifest
-	version := m.CoreVersion
+	if boot.Target == nativeab.Target && (boot.Format != nativeab.Format || boot.BaseSHA256 != nativeab.LayoutID) {
+		return boot, "", errors.New("invalid native A/B boot identity")
+	}
+	version := boot.CoreVersion
 	// This file ships in the same verified rootfs as the running executable.
 	if label, err := os.ReadFile("/etc/encore-display-version"); err == nil {
 		version = strings.TrimSpace(string(label))
 	}
+	return boot, version, nil
+}
+
+func newARM64Updates(selectionPath, manifestPath string) (*linuxUpdates, error) {
+	boot, version, err := loadARM64Boot(manifestPath)
+	if err != nil {
+		return nil, err
+	}
+	m := boot.Manifest
 	var store arm64UpdateStore = &linuxupdate.ARM64Store{Directory: "/store/encore", Booted: "/run/encore/slot"}
 	if m.Target == nativeab.Target {
-		if m.Format != nativeab.Format || m.BaseSHA256 != nativeab.LayoutID {
-			return nil, errors.New("invalid native A/B boot identity")
-		}
 		store = nativeab.Device()
 	}
 	u := &linuxUpdates{

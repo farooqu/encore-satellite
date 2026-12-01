@@ -128,8 +128,10 @@ func noiseKey(path string) (esphome.PSK, error) {
 	if err != nil || !st.Mode().IsRegular() {
 		return zero, errors.New("dot: Noise PSK must be a regular file")
 	}
-	if err = os.Chmod(path, 0600); err != nil {
-		return zero, errors.New("dot: cannot protect Noise PSK")
+	if st.Mode() != 0600 {
+		if err = os.Chmod(path, 0600); err != nil {
+			return zero, errors.New("dot: cannot protect Noise PSK")
+		}
 	}
 	b, err := os.ReadFile(path)
 	if err != nil || len(b) > 128 {

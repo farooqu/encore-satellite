@@ -1,8 +1,6 @@
 #!/bin/sh
-# Never commit solely because a process exists. The unpaired runtime writes
-# ready once networking and physical pairing input are available. With a key,
-# it writes ready after audio startup and capture readiness (or privacy mute).
-# Ready does not qualify the physical microphone path.
+# A native OTA trial requires responsive paired firmware management, not audio.
+# Other boots retain the existing onboarding/runtime readiness contract.
 set -eu
 provisioning_live() {
   [ ! -s /data/encore/wpa_supplicant.conf ] || return 1
@@ -15,6 +13,65 @@ provisioning_live() {
 }
 native=false
 [ ! -f /run/encore/native-ab ] || native=true
+report_trial() {
+  if $native && [ -f /run/encore/native-watchdog-armed ]; then
+    (printf '<6>encore native-ota: %s\n' "$1" > /dev/kmsg) 2>/dev/null || :
+  fi
+}
+if $native && [ -f /run/encore/native-watchdog-armed ]; then
+  uptime_seconds() {
+    read -r uptime idle < /proc/uptime
+    echo "${uptime%%.*}"
+  }
+  deadline=$(($(uptime_seconds) + 180))
+  stable_since=
+  last_failure=
+  report_trial waiting_for_firmware_management
+  # Allow a window that began within the budget to finish, as before. The
+  # watchdog still bounds the entire trial, including initramfs startup.
+  while [ -n "$stable_since" ] || [ "$(uptime_seconds)" -lt "$deadline" ]; do
+    failure=base_not_ready
+    if [ -e /run/encore/base-ready ]; then
+      if failure=$(/usr/local/bin/encore-satellite --check-ota-management 2>/dev/null); then
+        failure=
+      else
+        case "$failure" in
+          pairing_key_unavailable|boot_identity_unavailable|wifi_not_ready|management_connect_failed|management_handshake_failed|firmware_response_invalid|firmware_response_unavailable|firmware_management_unavailable|revision_state_unavailable|firmware_version_mismatch) ;;
+          *) failure=probe_failed ;;
+        esac
+      fi
+    fi
+    if [ -z "$failure" ]; then
+      last_failure=
+      now=$(uptime_seconds)
+      if [ -z "$stable_since" ]; then
+        [ "$now" -lt "$deadline" ] || break
+        stable_since=$now
+        report_trial firmware_management_stabilizing
+      elif [ "$((now-stable_since))" -ge 30 ]; then
+        report_trial firmware_management_stable_requesting_confirmation
+        exec /usr/local/bin/arm64-verify native-confirm
+      fi
+    else
+      if [ "$failure" != "$last_failure" ]; then
+        report_trial "firmware_management_probe_failed reason=$failure"
+        last_failure=$failure
+      fi
+      if [ -n "$stable_since" ]; then
+        stable_since=
+        report_trial firmware_management_readiness_lost
+      fi
+    fi
+    sleep 5
+  done
+  if [ ! -e /run/encore/base-ready ]; then
+    report_trial base_not_ready_before_health_deadline
+  else
+    report_trial firmware_management_not_ready_before_health_deadline
+  fi
+  # Leave the trial unconfirmed; the native watchdog owns recovery.
+  exit 1
+fi
 i=0
 while [ "$i" -lt 180 ]; do
   # A supervised candidate can wait for explicit activation indefinitely.

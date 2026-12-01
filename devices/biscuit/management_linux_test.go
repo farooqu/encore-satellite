@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/farooqu/encore-satellite/backends/bluetooth"
 	"github.com/farooqu/encore-satellite/core/ble"
+	"github.com/farooqu/encore-satellite/devices/biscuit/internal/nativeab"
+	"github.com/farooqu/encore-satellite/platforms/linuxupdate"
 )
 
 type managementRadio struct{}
@@ -28,6 +31,76 @@ func (managementRadio) Scan(ctx context.Context, _ bool, ready func() error, _ f
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+type firmwareProbeStore struct {
+	arm64UpdateStore
+	err error
+}
+
+func (s firmwareProbeStore) InstalledHighWater(linuxupdate.Manifest) (int64, error) {
+	return 108, s.err
+}
+
+func TestOTAManagementProbeRequiresAuthenticatedFirmwareState(t *testing.T) {
+	key, err := esphome.GeneratePSK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := esphome.GeneratePSK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, wanted, failure string
+		serveState, lockAudio bool
+		key                   esphome.PSK
+		storeErr              error
+	}{
+		{"no audio hardware", "dev.16", "", true, false, key, nil},
+		{"speaker state blocked", "dev.16", "", true, true, key, nil},
+		{"unreadable revision state", "dev.16", "revision_state_unavailable", true, false, key, errors.New("not safe to log")},
+		{"authenticated listener without firmware management", "dev.16", "firmware_management_unavailable", false, false, key, nil},
+		{"wrong version", "dev.15", "firmware_version_mismatch", true, false, key, nil},
+		{"wrong key", "dev.16", "management_handshake_failed", true, false, otherKey, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := newManagement()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.wifi, _, _ = testWiFiManager(t)
+			d := &biscuitControls{management: m}
+			if tc.lockAudio {
+				d.player = newSpeaker(&speakerPCM{})
+				defer d.player.Close()
+				d.player.volumeMu.Lock()
+				defer d.player.volumeMu.Unlock()
+			}
+			if tc.serveState {
+				d.updates = &linuxUpdates{
+					client: linuxupdate.Client{Installed: linuxupdate.Manifest{Target: nativeab.Target, Revision: 108}},
+					arm64:  firmwareProbeStore{err: tc.storeErr}, jobs: make(chan updateRequest, 1),
+					displayVersion: "dev.16", state: api.UpdateStateResponse{Key: linuxUpdateKey, CurrentVersion: "dev.16"},
+				}
+			}
+			l, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- d.Serve(ctx, l, esphome.Info{Name: "native-test"}, key) }()
+			t.Cleanup(func() { cancel(); l.Close(); <-done })
+			var failure string
+			if err := probeFirmwareState(ctx, l.Addr().String(), tc.key, tc.wanted); err != nil {
+				failure = err.Error()
+			}
+			if failure != tc.failure {
+				t.Fatalf("probe failure = %q; want %q", failure, tc.failure)
+			}
+		})
+	}
 }
 
 // Exercise the production encrypted endpoint, including its combined listing

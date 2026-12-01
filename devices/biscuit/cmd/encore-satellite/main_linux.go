@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -15,6 +16,13 @@ func main() {
 	defer cancel()
 	if len(os.Args) == 3 && os.Args[1] == "--boot-log" {
 		captureBootLog(ctx, os.Args[2])
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--check-ota-management" {
+		if err := biscuit.CheckOTAManagement(ctx); err != nil {
+			fmt.Println(err) // CheckOTAManagement returns only fixed diagnostic labels.
+			os.Exit(1)
+		}
 		return
 	}
 	// This service must not load voice config, clear voice readiness, or enter
