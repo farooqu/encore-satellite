@@ -132,6 +132,7 @@ class CleanInstallTests(unittest.TestCase):
 
             adb = SimpleNamespace(shell=fake_shell)
             for mount in ("22 10 179:16 / /sdcard rw - ext4 /dev/userdata rw\n",
+                          "22 10 179:16 /media /sdcard rw - ext4 /dev/userdata rw\n",
                           "22 21 0:13 / /data/mounted rw - tmpfs tmpfs rw\n",
                           "22 21 179:16 / /data rw - ext4 /dev/userdata rw\n"):
                 with self.subTest(mount=mount):
@@ -144,6 +145,47 @@ class CleanInstallTests(unittest.TestCase):
             self.assertEqual(list((root / "cache").iterdir()), [root / "cache/.encore-install-lock"])
             self.assertEqual(list((root / "data").rglob("*")), [root / "data/lost+found"])
             self.assertEqual(neighbor.read_bytes(), b"keep")
+
+    def test_backup_unmounts_only_the_verified_twrp_media_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info, operations = root / "mountinfo", root / "operations"
+            base = ("22 0 179:16 / /data rw,relatime - ext4 /dev/userdata rw\n"
+                    "24 0 179:15 / /cache rw,relatime - ext4 /dev/cache rw\n")
+            media = "23 0 179:16 /media /sdcard rw,relatime - ext4 /dev/userdata rw\n"
+
+            def shell(script):
+                if "/size" in script:
+                    return b"1"  # Stop after mount preparation, before reading partitions.
+                script = (script.replace("$(cat /sys/class/block/mmcblk0p15/dev)", "179:15")
+                          .replace("$(cat /sys/class/block/mmcblk0p16/dev)", "179:16")
+                          .replace("/proc/self/mountinfo", '"$INFO"')
+                          .replace("/cache/.encore-install-lock", f"{root}/lock"))
+                subprocess.run(["sh", "-eu", "-c", '''
+sync() { :; }
+mountpoint() { awk -v path="$2" '$5 == path { found = 1 } END { exit !found }' "$INFO"; }
+umount() {
+  mountpoint -q "$1" || return 1
+  printf '%s\n' "$1" >> "$OPS"
+  awk -v path="$1" '$5 != path' "$INFO" > "$INFO.next"
+  mv "$INFO.next" "$INFO"
+}
+''' + script], check=True, env={"INFO": str(info), "OPS": str(operations)})
+
+            installer = clean_install.CleanInstall("tag", "source")
+            adb = SimpleNamespace(shell=shell)
+            for unexpected in (media.replace("/media", "/"), media + media,
+                               media + "25 23 0:13 / /sdcard/nested rw - tmpfs tmpfs rw\n"):
+                with self.subTest(unexpected=unexpected):
+                    info.write_text(base + unexpected)
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        installer.backup(adb, root / "backup", 1)
+                    self.assertFalse(operations.exists())
+            info.write_text(base + media)
+            with self.assertRaisesRegex(ValueError, "partition is too small"):
+                installer.backup(adb, root / "backup", 1)
+            self.assertEqual(operations.read_text().splitlines(), ["/sdcard", "/data", "/cache"])
+            self.assertEqual(info.read_text(), "")
 
     def test_raw_backup_rejects_same_size_wrong_bytes(self):
         size = 9 << 20

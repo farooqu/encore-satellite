@@ -69,22 +69,32 @@ def select_release(releases, version):
 
 def mount_guard(mode):
     # Device numbers catch alternate paths and bind mounts regardless of their
-    # source spelling. Also refuse nested/unrelated mounts beneath either root.
+    # source spelling. Only backup preparation may see TWRP's /sdcard alias.
     return f'''
-c=$(cat /sys/class/block/mmcblk0p15/dev)
-d=$(cat /sys/class/block/mmcblk0p16/dev)
-test -n "$c"; test -n "$d"; test "$c" != "$d"
+c=$(cat /sys/class/block/mmcblk0p15/dev) || exit 1
+d=$(cat /sys/class/block/mmcblk0p16/dev) || exit 1
+test -n "$c" && test -n "$d" && test "$c" != "$d" || exit 1
 awk -v c="$c" -v d="$d" -v mode={mode} '
-  $3 == c || $3 == d || $5 ~ /^\\/(cache|data)(\\/|$)/ {{
+  $3 == c || $3 == d || $5 ~ /^\\/(cache|data|sdcard)(\\/|$)/ {{
     if (mode == "unmounted") exit 1
+    for (i = 7; i <= NF && $i != "-"; i++) {{}}
+    if ($(i+1) != "ext4") exit 1
+    if (mode == "inspect" && $3 == d && $4 == "/media" && $5 == "/sdcard") {{
+      if (++media > 1) exit 1
+      next
+    }}
     if ($3 == c && $5 == "/cache") {{ if (++cache > 1) exit 1 }}
     else if ($3 == d && $5 == "/data") {{ if (++data > 1) exit 1 }}
     else exit 1
     if ($4 != "/" || (mode == "wipe" && $6 !~ /^rw(,|$)/)) exit 1
-    for (i = 7; i <= NF && $i != "-"; i++) {{}}
-    if ($(i+1) != "ext4") exit 1
   }}
-  END {{ if (mode == "wipe" && (cache != 1 || data != 1)) exit 1 }}
+  END {{
+    if (mode == "wipe" && (cache != 1 || data != 1)) exit 1
+    if (media) {{
+      if (data != 1) exit 1
+      print "/sdcard"
+    }}
+  }}
 ' /proc/self/mountinfo
 '''
 
@@ -105,11 +115,12 @@ class CleanInstall:
 
     def backup(self, adb, directory, rootfs_bytes):
         # The generic preflight already verified the device, GPT and recovery.
-        adb.shell(mount_guard("inspect") + '''
+        adb.shell("media=$(" + mount_guard("inspect") + ''')
 cd /; sync
 if mountpoint -q /cache; then
   test ! -e /cache/.encore-install-lock; test ! -L /cache/.encore-install-lock
 fi
+if [ -n "$media" ]; then umount /sdcard; fi
 for root in /data /cache; do
   if mountpoint -q "$root"; then umount "$root"; fi
 done
