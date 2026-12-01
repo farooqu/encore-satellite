@@ -497,7 +497,7 @@ class RecoveryTests(unittest.TestCase):
     def test_native_seed_installs_both_images_but_never_imports_enrollment(self):
         self.check_native_seed(clean=False)
 
-    def test_native_clean_install_backs_up_boot_partitions_before_wiping(self):
+    def test_native_clean_install_wipes_and_installs_without_host_backups(self):
         self.check_native_seed(clean=True)
 
     def check_native_seed(self, *, clean):
@@ -529,16 +529,14 @@ class RecoveryTests(unittest.TestCase):
             state.rmdir()
 
         def wipe(_adb, _space):
-            for part, contents in originals.items():
-                self.assertEqual((self.args.backup_dir / f"{part}.img").read_bytes(), contents)
             self.assertEqual((p / "mmcblk0p10").read_bytes(), a)
             clear_enrollment()
 
         def install_with_optional_wipe(args, run=install.install_native):
-            hook = SimpleNamespace(check_release=lambda _: None, check_recovery=lambda _: None,
-                                   backup=lambda *_: None, wipe=wipe) if clean else None
+            hook = SimpleNamespace(check_release=lambda _: None, check_recovery=lambda _: None, wipe=wipe) if clean else None
             if clean:
                 args.twrp_sha256 = None  # The one-command default takes the baseline from TWRP.
+                del args.backup_dir
             return run(args, clean=hook)
 
         if not clean:
@@ -571,8 +569,11 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(self.store(f"native-ab-v1/slots/{slot}/rootfs.tar.gz").read_bytes(), files["rootfs.tar.gz"])
         self.assertEqual((p / "mmcblk0p8").read_bytes(), misc[:0x366] + b"\x8e" + misc[0x367:])
         self.assertEqual((p / "mmcblk0p12").read_bytes(), recovery)
-        for name, value in originals.items():
-            self.assertEqual((self.args.backup_dir / f"{name}.img").read_bytes(), value)
+        if clean:
+            self.assertFalse(self.args.backup_dir.exists())
+        else:
+            for name, value in originals.items():
+                self.assertEqual((self.args.backup_dir / f"{name}.img").read_bytes(), value)
 
     def assert_preseeded_wifi(self):
         self.passphrase.assert_called_once()

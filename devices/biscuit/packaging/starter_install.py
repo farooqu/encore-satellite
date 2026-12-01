@@ -117,30 +117,31 @@ def install_native_locked(adb, args, manifest, files, name, *, wifi=None, wipe=N
                 raise ValueError(f"insufficient space for native install on {mount}")
     paths = {"boot_a": "/dev/block/mmcblk0p10", "boot_b": "/dev/block/mmcblk0p11",
              "recovery": P12, "misc": "/dev/block/mmcblk0p8"}
-    backups = {name: adb.shell(f"cat {partition}") for name, partition in paths.items()}
-    misc = backups["misc"]
-    if (any(len(backups[slot]) != 16 << 20 for slot in ("boot_a", "boot_b", "recovery"))
-            or sha(backups["recovery"]) != args.twrp_sha256 or len(misc) < 1024
+    originals = {name: adb.shell(f"cat {partition}") for name, partition in paths.items()}
+    misc = originals["misc"]
+    if (any(len(originals[slot]) != 16 << 20 for slot in ("boot_a", "boot_b", "recovery"))
+            or sha(originals["recovery"]) != args.twrp_sha256 or len(misc) < 1024
             or misc[:32] != bytes(32) or misc[0x360:0x365] != b"\0ABB\1"):
-        raise ValueError("unexpected recovery backup, normal-boot command or Amazon boot control")
-    args.backup_dir.mkdir(mode=0o700)
-    for filename, data in [*((f"{key}.img", data) for key, data in backups.items()),
-                           ("SHA256SUMS", "".join(f"{sha(data)}  {key}.img\n" for key, data in backups.items()).encode())]:
-        path = args.backup_dir / filename
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        if sha(path.read_bytes()) != sha(data):
-            raise RuntimeError("host rollback backup read-back failed")
-    for directory in (args.backup_dir, args.backup_dir.parent):
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        raise ValueError("unexpected recovery partition, normal-boot command or Amazon boot control")
     if wipe is not None:
         wipe(adb, space)
+    else:
+        args.backup_dir.mkdir(mode=0o700)
+        for filename, data in [*((f"{key}.img", data) for key, data in originals.items()),
+                               ("SHA256SUMS", "".join(f"{sha(data)}  {key}.img\n" for key, data in originals.items()).encode())]:
+            path = args.backup_dir / filename
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            if sha(path.read_bytes()) != sha(data):
+                raise RuntimeError("host rollback backup read-back failed")
+        for directory in (args.backup_dir, args.backup_dir.parent):
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     adb.shell(f"umask 077; mkdir -p {store}/slots/a {store}/slots/b; mkdir {next_data}")
     for slot in "ab":
         adb.write(f"{store}/slots/{slot}/rootfs.tar.gz", files["rootfs.tar.gz"])
@@ -154,12 +155,13 @@ def install_native_locked(adb, args, manifest, files, name, *, wifi=None, wipe=N
     for slot in ("boot_b", "boot_a"):
         image = files[slot + ".img"]
         partition = paths[slot]
-        expected = sha(image + backups[slot][len(image):])
-        if adb.shell(f"sha256sum {partition}").decode().split()[0] != sha(backups[slot]):
-            raise RuntimeError(f"{slot} changed since backup; stay in recovery")
+        expected = sha(image + originals[slot][len(image):])
+        if adb.shell(f"sha256sum {partition}").decode().split()[0] != sha(originals[slot]):
+            raise RuntimeError(f"{slot} changed since the initial read; stay in recovery")
         adb.shell(f"dd of={partition} bs=2048; sync", image)
         if adb.shell(f"sha256sum {partition}").decode().split()[0] != expected:
-            raise RuntimeError(f"{slot} readback failed; stay in recovery and restore verified backups")
+            restore = " and restore verified backups" if wipe is None else ""
+            raise RuntimeError(f"{slot} readback failed; stay in recovery{restore}")
     if adb.shell(f"sha256sum {P12}").decode().split()[0] != args.twrp_sha256:
         raise RuntimeError("recovery changed; do not reboot")
     # Both payloads are durable. Select A, seed B as last-good fallback, and

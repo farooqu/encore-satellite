@@ -1,5 +1,4 @@
 from contextlib import redirect_stderr, redirect_stdout
-import hashlib
 import io
 from pathlib import Path
 import re
@@ -13,39 +12,31 @@ import clean_install
 
 
 class CleanInstallTests(unittest.TestCase):
-    def test_cli_defaults_and_backup_lifetime(self):
+    def test_cli_reboots_only_after_a_successful_apply(self):
         tag = "biscuit-v0.10.0-dev.12"
         for outcome in ("preflight", "success", "install failed", "reboot failed"):
-            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
-                home = Path(tmp)
+            with self.subTest(outcome=outcome):
                 argv = ["clean_install.py", "--version", "0.10.0-dev.12"]
                 if outcome != "preflight":
                     argv.append("--apply")
                 stderr = io.StringIO()
-                backup = home / "encore-biscuit-backup-0123456789ab"
 
                 def command(*argv, **kwargs):
                     if argv == ("adb", "-d", "get-serialno"):
                         return SimpleNamespace(stdout=b"USB123\n")
-                    if argv == ("adb", "-s", "USB123", "reboot"):
-                        self.assertTrue((backup / "cache.img").exists())
-                        if outcome == "reboot failed":
-                            raise RuntimeError(outcome)
+                    if argv == ("adb", "-s", "USB123", "reboot") and outcome == "reboot failed":
+                        raise RuntimeError(outcome)
                     return SimpleNamespace(stdout=b"false\n" if argv[-1] == "--is-shallow-repository" else b"fixture")
 
                 def install(args, *, clean):
-                    self.assertEqual((args.serial, args.twrp_sha256, args.backup_dir), ("USB123", None, backup / "boot"))
+                    self.assertEqual((args.serial, args.twrp_sha256), ("USB123", None))
+                    self.assertEqual(args.apply, outcome != "preflight")
                     self.assertEqual(clean.tag, tag)
-                    if args.apply:
-                        backup.mkdir()
-                        (backup / "cache.img").write_bytes(b"retained")
-                        clean.backup_path = backup
                     if outcome == "install failed":
                         raise RuntimeError(outcome)
 
                 with patch.object(clean_install.sys, "argv", argv), patch.object(clean_install.os, "umask"), \
-                        patch.object(Path, "home", return_value=home), patch.object(clean_install.shutil, "which", return_value=True), \
-                        patch.object(clean_install.secrets, "token_hex", return_value="0123456789ab"), \
+                        patch.object(clean_install.shutil, "which", return_value=True), \
                         patch.object(clean_install, "github", return_value=[[]]), \
                         patch.object(clean_install, "select_release", return_value=(tag, "digest")), \
                         patch.object(clean_install, "install_native", side_effect=install), \
@@ -55,11 +46,9 @@ class CleanInstallTests(unittest.TestCase):
                         with self.assertRaises(SystemExit) as stopped:
                             clean_install.main()
                         self.assertEqual(stopped.exception.code, 1)
-                        self.assertIn(str(backup), stderr.getvalue())
-                        self.assertEqual((backup / "cache.img").read_bytes(), b"retained")
+                        self.assertIn(outcome, stderr.getvalue())
                     else:
                         clean_install.main()
-                        self.assertFalse(backup.exists())
                     reboots = [call for call in run.call_args_list if call.args[0] == "adb" and call.args[-1] == "reboot"]
                     self.assertEqual(len(reboots), int(outcome in ("success", "reboot failed")))
 
@@ -117,22 +106,32 @@ class CleanInstallTests(unittest.TestCase):
             neighbor = root / "system"
             neighbor.write_bytes(b"keep")
             (root / "data/escape").symlink_to(neighbor)
-            info = root / "mountinfo"
+            info, unmounted = root / "mountinfo", root / "unmounted"
             expected = ("20 10 179:15 / /cache rw - ext4 /dev/cache rw\n"
                         "21 10 179:16 / /data rw - ext4 /dev/userdata rw\n")
+            media = "22 10 179:16 /media /sdcard rw - ext4 /dev/userdata rw\n"
 
             def fake_shell(script):
+                if script.startswith("df -Pk "):
+                    return b"8191"
                 # Execute the same mount guard and deletion logic against isolated directories.
-                guard, body = script.split("\ncd /\n", 1)
+                guard, body = script.split("\nfor root ", 1)
                 guard = (guard.replace("$(cat /sys/class/block/mmcblk0p15/dev)", "179:15")
                          .replace("$(cat /sys/class/block/mmcblk0p16/dev)", "179:16")
-                         .replace("/proc/self/mountinfo", str(info)))
-                body = re.sub(r"/(?:cache|data)\b", lambda m: str(root) + m[0], body)
-                subprocess.run(["sh", "-eu", "-c", guard + body], check=True)
+                         .replace("/proc/self/mountinfo", '"$INFO"'))
+                body = re.sub(r"/(?:cache|data)\b", lambda m: str(root) + m[0], "\nfor root " + body)
+                subprocess.run(["sh", "-eu", "-c", '''
+umount() {
+  test "$1" = /sdcard
+  printf '%s\n' "$1" >> "$UNMOUNTED"
+  awk '$5 != "/sdcard"' "$INFO" > "$INFO.next"
+  mv "$INFO.next" "$INFO"
+}
+''' + guard + body], check=True, env={"INFO": str(info), "UNMOUNTED": str(unmounted)})
 
             adb = SimpleNamespace(shell=fake_shell)
-            for mount in ("22 10 179:16 / /sdcard rw - ext4 /dev/userdata rw\n",
-                          "22 10 179:16 /media /sdcard rw - ext4 /dev/userdata rw\n",
+            for mount in (media.replace("/media", "/"), media + media,
+                          media + "25 22 0:13 / /sdcard/nested rw - tmpfs tmpfs rw\n",
                           "22 21 0:13 / /data/mounted rw - tmpfs tmpfs rw\n",
                           "22 21 179:16 / /data rw - ext4 /dev/userdata rw\n"):
                 with self.subTest(mount=mount):
@@ -140,69 +139,15 @@ class CleanInstallTests(unittest.TestCase):
                     with self.assertRaises(subprocess.CalledProcessError):
                         installer.wipe(adb, [])
                     self.assertTrue(all(file.exists() for file in files))
-            info.write_text(expected)
+                    self.assertFalse(unmounted.exists())
+            info.write_text(expected + media)
+            with self.assertRaisesRegex(ValueError, "too small.*nothing wiped"):
+                installer.wipe(adb, [("/cache", 8192)])
+            self.assertTrue(all(file.exists() for file in files))
+            self.assertFalse(unmounted.exists())
             installer.wipe(adb, [])
+            self.assertEqual(unmounted.read_text(), "/sdcard\n")
+            self.assertEqual(info.read_text(), expected)
             self.assertEqual(list((root / "cache").iterdir()), [root / "cache/.encore-install-lock"])
             self.assertEqual(list((root / "data").rglob("*")), [root / "data/lost+found"])
             self.assertEqual(neighbor.read_bytes(), b"keep")
-
-    def test_backup_unmounts_only_the_verified_twrp_media_alias(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            info, operations = root / "mountinfo", root / "operations"
-            base = ("22 0 179:16 / /data rw,relatime - ext4 /dev/userdata rw\n"
-                    "24 0 179:15 / /cache rw,relatime - ext4 /dev/cache rw\n")
-            media = "23 0 179:16 /media /sdcard rw,relatime - ext4 /dev/userdata rw\n"
-
-            def shell(script):
-                if "/size" in script:
-                    return b"1"  # Stop after mount preparation, before reading partitions.
-                script = (script.replace("$(cat /sys/class/block/mmcblk0p15/dev)", "179:15")
-                          .replace("$(cat /sys/class/block/mmcblk0p16/dev)", "179:16")
-                          .replace("/proc/self/mountinfo", '"$INFO"')
-                          .replace("/cache/.encore-install-lock", f"{root}/lock"))
-                subprocess.run(["sh", "-eu", "-c", '''
-sync() { :; }
-mountpoint() { awk -v path="$2" '$5 == path { found = 1 } END { exit !found }' "$INFO"; }
-umount() {
-  mountpoint -q "$1" || return 1
-  printf '%s\n' "$1" >> "$OPS"
-  awk -v path="$1" '$5 != path' "$INFO" > "$INFO.next"
-  mv "$INFO.next" "$INFO"
-}
-''' + script], check=True, env={"INFO": str(info), "OPS": str(operations)})
-
-            installer = clean_install.CleanInstall("tag", "source")
-            adb = SimpleNamespace(shell=shell)
-            for unexpected in (media.replace("/media", "/"), media + media,
-                               media + "25 23 0:13 / /sdcard/nested rw - tmpfs tmpfs rw\n"):
-                with self.subTest(unexpected=unexpected):
-                    info.write_text(base + unexpected)
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        installer.backup(adb, root / "backup", 1)
-                    self.assertFalse(operations.exists())
-            info.write_text(base + media)
-            with self.assertRaisesRegex(ValueError, "partition is too small"):
-                installer.backup(adb, root / "backup", 1)
-            self.assertEqual(operations.read_text().splitlines(), ["/sdcard", "/data", "/cache"])
-            self.assertEqual(info.read_text(), "")
-
-    def test_raw_backup_rejects_same_size_wrong_bytes(self):
-        size = 9 << 20
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp) / "backup"
-            digest = hashlib.sha256(b"x" * size).hexdigest()
-
-            def shell(body):
-                if "/size" in body:
-                    return str(size // 512).encode()
-                return (digest + "  partition\n").encode()
-
-            def stream(*_, stdout, **kwargs):
-                stdout.truncate(size)
-
-            adb = SimpleNamespace(prefix=["adb", "-s", "serial123"], shell=shell)
-            with patch.object(clean_install, "command", side_effect=stream):
-                with self.assertRaisesRegex(ValueError, "backup read-back mismatch"):
-                    clean_install.CleanInstall("tag", "source").backup(adb, directory, 1)
-            self.assertFalse((directory / "SHA256SUMS").exists())

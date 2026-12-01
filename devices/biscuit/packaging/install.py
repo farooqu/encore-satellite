@@ -406,7 +406,7 @@ def install_native(args, *, clean=None):
     if clean is not None and args.twrp_sha256 is None:
         if not re.fullmatch(r"[0-9a-f]{64}", recovery):
             raise ValueError("could not read a valid recovery partition SHA-256")
-        # Use the measured digest for backup and final read-back, not as an identity pin.
+        # Use the measured digest to verify recovery is unchanged, not as an identity pin.
         args.twrp_sha256 = recovery
     elif recovery != args.twrp_sha256:
         raise ValueError("current full recovery partition does not match the independently reviewed TWRP hash")
@@ -414,8 +414,6 @@ def install_native(args, *, clean=None):
         print(f"Read-only signed native preflight passed for {name}.")
         return
     wifi = prompt_wifi(args.wifi_ssid)
-    if clean is not None:
-        clean.backup(adb, args.backup_dir.parent, len(files["rootfs.tar.gz"]))
     for mount, number in (("/cache", 15), ("/data", 16)):
         adb.shell(f"mountpoint -q {mount} || mount {mount}; "
                   f"source=$(awk '$2 == \"{mount}\" && $3 == \"ext4\" && $4 ~ /^rw(,|$)/ {{print $1}}' /proc/mounts); "

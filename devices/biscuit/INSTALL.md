@@ -13,8 +13,8 @@ to unlock the Dot and install the Biscuit TWRP that matches its boot chain.
 Encore does not unlock the Dot, download or flash TWRP, or change either Fire OS
 system partition. An unlocked bootloader without working TWRP is not enough.
 Run from a full Encore source checkout on Linux or macOS with the host tools
-listed below (`gh` must be authenticated). Budget host disk space for full raw
-cache and userdata backups as well as the release download.
+listed below (`gh` must be authenticated). Budget host disk space for the
+release download.
 
 Boot the Dot into its installed TWRP as described in the Amonet guide. The
 installer starts in recovery; it does not use fastboot. Connect just one USB
@@ -27,25 +27,22 @@ including Dev releases. To pin a version, use `--version 0.10.0-dev.12`
 python3 devices/biscuit/packaging/clean_install.py --apply
 ```
 
-**`--apply` backs up and then wipes all contents of `/cache` and `/data`,**
-including previous Encore state and internal storage. The script prints the
-temporary private backup location under your home directory, or use
-`--backup-dir` to choose a new directory. It checks that the Dot is in TWRP,
-verifies the signed release and both installed boot slots, and checks that the
-recovery partition is unchanged before rebooting. To independently pin recovery, pass
+**`--apply` wipes all contents of `/cache` and `/data` without a backup,**
+including previous Encore state and internal storage. The installer checks that
+the Dot is in TWRP, verifies the signed release and both installed boot slots,
+and checks that the recovery partition is unchanged before rebooting. To
+independently pin recovery, pass
 `--twrp-sha256` with the trusted hash of the **full installed partition**, not
 the hash of a shorter recovery image file.
 
-After a verified install and accepted reboot request, the installer deletes its
-temporary backups. It does not wait for Encore to boot. If installation or the
-reboot request fails, it leaves any backup files in place and prints their path.
-If the Dot is still in TWRP, inspect the error and backups before retrying.
+The installer requests a reboot but does not wait for Encore to boot. If it
+stops in TWRP, inspect the error before retrying.
 Omit `--apply` to run preflight without wiping or installing. After a successful
 boot, continue with
 [Wi-Fi, Home Assistant and voice setup](#5-set-up-wi-fi-home-assistant-and-voice).
 
-The manual procedure below is also available for an already downloaded release
-or when more control over recovery and backups is needed.
+The manual procedure below is only needed for a locally supplied signed
+candidate or when you want to make rollback backups before installing.
 
 ## Before you start the manual procedure
 
