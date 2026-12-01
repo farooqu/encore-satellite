@@ -83,12 +83,12 @@ class RuntimeTests(unittest.TestCase):
             script = script.replace(path, f"{variable}={root}/{location[1:]}")
         script = script.replace("/proc/self/mountinfo", str(mountinfo))
         files = {}
-        for line in script.splitlines():
-            if len(line.split()) == 3 and len(line.split()[0]) == 64:
-                _, _, name = line.split()
+        for record in script.split("'"):
+            if len(record.split()) == 3 and len(record.split()[0]) == 64:
+                _, _, name = record.split()
                 payload = name.encode()
                 files[name] = payload
-                script = script.replace(line, f"{hashlib.sha256(payload).hexdigest()} {len(payload)} {name}")
+                script = script.replace(record, f"{hashlib.sha256(payload).hexdigest()} {len(payload)} {name}")
         self.assertEqual(len(files), 4)
         for slot, number in (("a", 13), ("b", 14)):
             node = f"mmcblk0p{number}"
