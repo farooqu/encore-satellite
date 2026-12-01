@@ -67,6 +67,7 @@ func reconfigureWiFi(ctx context.Context) error {
 func joinWiFi(ctx context.Context, w improv.WiFi) (string, error) {
 	b, err := wifiConfig(w)
 	if err != nil {
+		log.Print("dot: improv wifi_settings_unsupported")
 		return "", err
 	}
 	defer clear(b)
@@ -83,6 +84,8 @@ func joinWiFi(ctx context.Context, w improv.WiFi) (string, error) {
 	}()
 	adapter := systemWiFi{}
 	if err = adapter.apply(ctx, b); err != nil {
+		// apply returns fixed network errors or a context error, not tool output.
+		log.Printf("dot: improv wifi_apply_failed: %v", err)
 		return "", err
 	}
 	renewed := false
@@ -92,15 +95,19 @@ func joinWiFi(ctx context.Context, w improv.WiFi) (string, error) {
 		status, statusErr := exec.CommandContext(ctx, "wpa_cli", "-i", "wlan0", "status").Output()
 		if statusErr == nil && strings.Contains("\n"+string(status), "\nwpa_state=COMPLETED\n") {
 			if !renewed {
+				log.Print("dot: improv wifi_associated")
 				// A DHCP daemon can still hold a lease from a prior connection.
 				// Reuse its validated owner and require a fresh address.
 				if err = adapter.renew(ctx); err != nil {
+					log.Printf("dot: improv dhcp_renew_failed: %v", err)
 					return "", err
 				}
 				renewed = true
 			}
 			if ip := wlanIPv4(); ip != nil {
+				log.Print("dot: improv ipv4_available")
 				if err = writePrivate(wifiPath, b); err != nil {
+					log.Print("dot: improv wifi_save_failed")
 					return "", err
 				}
 				saved = true
@@ -207,6 +214,7 @@ func PrepareNetwork(ctx context.Context, c Config) error {
 		announceReady := sync.OnceFunc(func() { feedback.emit(improvReady) })
 		if err = bluez.Provision(ctx, "Encore Satellite Echo Dot", bluez.ProvisionOptions{DisconnectPeer: true, Options: improv.Options{
 			Name: c.Name, Version: "0.1.0-dev.0", Hardware: "Echo Dot 2", Authorize: auth,
+			Report: func(event string) { log.Printf("dot: improv %s", event) },
 			Join: func(joinCtx context.Context, w improv.WiFi) (string, error) {
 				url, err := joinWiFi(joinCtx, w)
 				if err == nil {

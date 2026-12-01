@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -604,6 +605,7 @@ func (s systemWiFi) apply(ctx context.Context, b []byte) error {
 	if err := reconfigureWiFi(ctx); err != nil {
 		return networkError("supplicant reconfigure failed")
 	}
+	log.Print("dot: wifi supplicant_reconfigured")
 	if reply, err := networkCommand(ctx, "wpa_cli", "-i", "wlan0", "reconnect"); err != nil || strings.TrimSpace(string(reply)) != "OK" {
 		return networkError("supplicant reconnect failed")
 	}

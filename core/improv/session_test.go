@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -57,8 +58,11 @@ func TestPhysicalAuthorizationFragmentedWiFiAndRetry(t *testing.T) {
 		updates := make(chan value, 32)
 		done := make(chan error, 1)
 		attempts := 0
+		var diagnostics []string
 		go func() {
-			peer, err := improv.Run(ctx, improv.Options{Authorize: auth, Join: func(ctx context.Context, wifi improv.WiFi) (string, error) {
+			peer, err := improv.Run(ctx, improv.Options{Authorize: auth, Report: func(event string) {
+				diagnostics = append(diagnostics, event)
+			}, Join: func(ctx context.Context, wifi improv.WiFi) (string, error) {
 				if wifi.SSID != "asymmetric network" || wifi.Passphrase != "secret passphrase" {
 					t.Error("credentials changed in transit")
 				}
@@ -140,6 +144,14 @@ func TestPhysicalAuthorizationFragmentedWiFiAndRetry(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+		// This allowlist also rejects accidental logging of the credentials,
+		// peer, join error, or result URL used by this test.
+		want := []string{"waiting_for_action", "wifi_settings_unauthorized", "authorization_opened", "authorization_expired",
+			"wifi_settings_unauthorized", "authorization_opened", "wifi_settings_invalid", "wifi_settings_accepted",
+			"wifi_join_failed", "wifi_settings_accepted", "wifi_join_succeeded"}
+		if !slices.Equal(diagnostics, want) {
+			t.Fatalf("Improv diagnostic stages = %q, want %q", diagnostics, want)
+		}
 	})
 }
 
@@ -199,10 +211,11 @@ func TestJoinHeartbeatsUntilDeadlineAndWaitsForCleanupBeforeRetry(t *testing.T) 
 		writes := make(chan improv.Write, 1)
 		auth <- struct{}{}
 		checks, attempts := 0, 0
-		cleaned := false
+		cleaned, deadlineReported := false, false
 		_, err := improv.Run(ctx, improv.Options{
 			Authorize: auth,
 			Health:    func() error { checks++; return nil },
+			Report:    func(event string) { deadlineReported = deadlineReported || event == "wifi_join_timeout" },
 			Join: func(ctx context.Context, _ improv.WiFi) (string, error) {
 				attempts++
 				<-ctx.Done()
@@ -221,8 +234,8 @@ func TestJoinHeartbeatsUntilDeadlineAndWaitsForCleanupBeforeRetry(t *testing.T) 
 				cancel()
 			}
 		})
-		if !errors.Is(err, context.Canceled) || checks < 79 || attempts != 1 {
-			t.Fatalf("checks=%d attempts=%d err=%v", checks, attempts, err)
+		if !errors.Is(err, context.Canceled) || checks < 79 || attempts != 1 || !deadlineReported {
+			t.Fatalf("checks=%d attempts=%d deadlineReported=%v err=%v", checks, attempts, deadlineReported, err)
 		}
 	})
 }

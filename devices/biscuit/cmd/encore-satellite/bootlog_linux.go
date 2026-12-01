@@ -16,12 +16,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Four sources, two segments per source, two boots: at most 1 MiB of logs.
+// Five sources, two segments per source, two boots: at most 1.25 MiB of logs.
 const bootLogSegment = 64 << 10
 
 func captureBootLog(ctx context.Context, source string) {
 	switch source {
-	case "app", "wifi", "dhcp", "system":
+	case "app", "wifi", "dhcp", "enrollment", "system":
 	default:
 		return
 	}
@@ -196,6 +196,21 @@ func appendBootLog(dir, batch string) error {
 	return nil
 }
 
+func keepKernelRecord(line []byte) bool {
+	pri, _, _ := bytes.Cut(line, []byte{','})
+	p, err := strconv.Atoi(string(pri))
+	if err != nil || p < 0 {
+		return false
+	}
+	if p <= 4 {
+		return true
+	}
+	// /dev/kmsg writers use a userspace facility, so an info-level OTA
+	// breadcrumb is not otherwise kept by the kernel warning filter.
+	_, message, _ := bytes.Cut(line, []byte{';'})
+	return bytes.HasPrefix(message, []byte("encore native-ota: "))
+}
+
 func readSystemLog(ctx context.Context, records chan string) {
 	fd, err := unix.Open("/dev/kmsg", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err == nil {
@@ -216,8 +231,7 @@ func readSystemLog(ctx context.Context, records chan string) {
 					break
 				}
 				line, _, _ := bytes.Cut(buf[:n], []byte{'\n'})
-				pri, _, _ := bytes.Cut(line, []byte{','})
-				if p, err := strconv.Atoi(string(pri)); err == nil && p >= 0 && p <= 4 {
+				if keepKernelRecord(line) {
 					queueBootLog(records, "kernel "+string(line[:min(len(line), 1000)]))
 				}
 			}

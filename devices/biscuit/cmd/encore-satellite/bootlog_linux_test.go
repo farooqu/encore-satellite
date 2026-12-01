@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+func TestBootLogKeepsOTAInfoWithoutUnrelatedKmsg(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		keep bool
+	}{
+		{"4,163,442166,-;kernel warning", true},
+		{"14,164,449500,-;encore native-ota: watchdog_armed timeout_s=25 confirmation_budget_s=230", true},
+		{"14,165,501000,-;encore native-ota: slot_confirmed", true},
+		{"14,166,501050,-;ordinary userspace info", false},
+		{"14,167,502001,-;unrelated text referencing encore native-ota: slot_confirmed", false},
+		{"6,168,502043,-;ordinary kernel info", false},
+	} {
+		if got := keepKernelRecord([]byte(tc.line)); got != tc.keep {
+			t.Errorf("retain %q = %v, want %v", tc.line, got, tc.keep)
+		}
+	}
+}
+
 func TestBootLogKeepsLateOutputAcrossBoots(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "app")
 	logFile := func(boot, file string) string {

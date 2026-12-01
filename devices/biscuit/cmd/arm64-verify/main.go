@@ -21,12 +21,24 @@ func main() {
 			var trial bool
 			if trial, err = device.Trial(); err == nil {
 				fmt.Println(trial)
+			} else {
+				nativeab.LogTrial("trial_detection_failed: " + err.Error())
 			}
 		case "native-watchdog":
-			err = nativeab.GuardTrial()
+			if err = nativeab.GuardTrial(); err != nil {
+				nativeab.LogTrial("watchdog_start_failed: " + err.Error())
+			}
 		case "native-confirm":
-			if err = device.Confirm(); err == nil {
-				err = os.WriteFile("/run/encore/native-confirmed", nil, 0600)
+			_, trialErr := os.Stat("/run/encore/native-watchdog-armed")
+			if err = device.Confirm(); err != nil {
+				nativeab.LogTrial("slot_confirmation_failed: " + err.Error())
+				break
+			}
+			if trialErr == nil {
+				nativeab.LogTrial("slot_confirmed")
+			}
+			if err = os.WriteFile("/run/encore/native-confirmed", nil, 0600); err != nil {
+				nativeab.LogTrial("confirmation_marker_failed: " + err.Error())
 			}
 		default:
 			os.Exit(2)

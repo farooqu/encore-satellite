@@ -101,7 +101,7 @@ if test "${2:-}" = worker; then
   # Base copies stock firmware into the bounded /run tmpfs. A process-wide
   # 128 KiB limit there would cap the payload, not just the log.
   capture=false
-  if { test "$name" = app || test "$name" = wifi || test "$name" = dhcp; } &&
+  if { test "$name" = app || test "$name" = wifi || test "$name" = dhcp || test "$name" = enrollment; } &&
      test -f /run/encore/arm64-installed.json &&
      test "$("$BB" cat /etc/encore-base 2>/dev/null || :)" = encore-biscuit-arm64-starter-v1; then
     capture=true

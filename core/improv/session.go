@@ -19,6 +19,8 @@ type Options struct {
 	// Health runs after transport registration and periodically on the session
 	// loop, not an independent goroutine. An error terminates provisioning.
 	Health func() error
+	// Report receives fixed diagnostic labels, never RPC data, peer IDs or errors.
+	Report func(event string)
 }
 
 // Capabilities describes the optional RPCs backed by this configuration.
@@ -61,11 +63,16 @@ func Run(ctx context.Context, options Options, writes <-chan Write, update func(
 	if err := checkHealth(); err != nil {
 		return "", err
 	}
+	report := options.Report
+	if report == nil {
+		report = func(string) {}
+	}
 	state := AuthorizationRequired
 	setState := func(s State) { state = s; update(StateUUID, []byte{byte(s)}) }
 	setError := func(e Error) { update(ErrorUUID, []byte{byte(e)}) }
 	setState(state)
 	setError(ErrNone)
+	report("waiting_for_action")
 	authorization := time.NewTimer(time.Hour)
 	authorization.Stop()
 	defer authorization.Stop()
@@ -83,6 +90,7 @@ func Run(ctx context.Context, options Options, writes <-chan Write, update func(
 		case <-authorization.C:
 			if state == Authorized {
 				setState(AuthorizationRequired)
+				report("authorization_expired")
 			}
 		case _, ok := <-options.Authorize:
 			if !ok {
@@ -93,6 +101,7 @@ func Run(ctx context.Context, options Options, writes <-chan Write, update func(
 				setState(Authorized)
 				authorizedUntil = time.Now().Add(time.Minute)
 				authorization.Reset(time.Minute)
+				report("authorization_opened")
 			}
 		case write, ok := <-writes:
 			if !ok {
@@ -132,16 +141,20 @@ func Run(ctx context.Context, options Options, writes <-chan Write, update func(
 			case CmdWiFiSettings:
 				if state == Authorized && !time.Now().Before(authorizedUntil) {
 					setState(AuthorizationRequired)
+					report("authorization_expired")
 				}
 				if state != Authorized {
+					report("wifi_settings_unauthorized")
 					setError(ErrNotAuthorized)
 					continue
 				}
 				wifi, err := ParseWiFi(frame.Data)
 				if err != nil || len(wifi.SSID) > 32 || len(wifi.Passphrase) > 64 {
+					report("wifi_settings_invalid")
 					setError(ErrInvalidRPC)
 					continue
 				}
+				report("wifi_settings_accepted")
 				setState(Provisioning)
 				joinCtx, done := context.WithTimeout(ctx, 80*time.Second)
 				type joined struct {
@@ -182,12 +195,18 @@ func Run(ctx context.Context, options Options, writes <-chan Write, update func(
 					return "", ctx.Err()
 				}
 				if err != nil {
+					if errors.Is(err, context.DeadlineExceeded) {
+						report("wifi_join_timeout")
+					} else {
+						report("wifi_join_failed")
+					}
 					setError(ErrUnableToConnect)
 					setState(Authorized)
 					authorizedUntil = time.Now().Add(time.Minute)
 					authorization.Reset(time.Minute)
 					continue
 				}
+				report("wifi_join_succeeded")
 				setState(Provisioned)
 				update(RPCResultUUID, Result(CmdWiFiSettings, url))
 				// Give the central time to read the result, then close all GATT
