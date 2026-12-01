@@ -495,6 +495,12 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((self.device / "dev/block/mmcblk0p12").read_bytes(), self.twrp)
 
     def test_native_seed_installs_both_images_but_never_imports_enrollment(self):
+        self.check_native_seed(clean=False)
+
+    def test_native_clean_install_backs_up_boot_partitions_before_wiping(self):
+        self.check_native_seed(clean=True)
+
+    def check_native_seed(self, *, clean):
         import starter_install
 
         p = self.device / "dev/block"
@@ -517,8 +523,26 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((state / "wpa_supplicant.conf").read_bytes(), b"old network")
         self.assertEqual((p / "mmcblk0p10").read_bytes(), a)
         self.assertFalse(self.args.backup_dir.exists())
-        (state / "wpa_supplicant.conf").unlink()
-        state.rmdir()
+
+        def clear_enrollment():
+            (state / "wpa_supplicant.conf").unlink()
+            state.rmdir()
+
+        def wipe(_adb, _space):
+            for part, contents in originals.items():
+                self.assertEqual((self.args.backup_dir / f"{part}.img").read_bytes(), contents)
+            self.assertEqual((p / "mmcblk0p10").read_bytes(), a)
+            clear_enrollment()
+
+        def install_with_optional_wipe(args, run=install.install_native):
+            hook = SimpleNamespace(check_release=lambda _: None, check_recovery=lambda _: None,
+                                   backup=lambda *_: None, wipe=wipe) if clean else None
+            if clean:
+                args.twrp_sha256 = None  # The one-command default takes the baseline from TWRP.
+            return run(args, clean=hook)
+
+        if not clean:
+            clear_enrollment()
 
         receipt = {"target": "biscuit", "artifact": {"name": "seed.zip", "sha256": "fixture digest"}}
         pipeline = SimpleNamespace(verify=lambda *_: receipt, native_starter=lambda _: True)
@@ -528,11 +552,13 @@ class RecoveryTests(unittest.TestCase):
         self.passphrase.return_value = "password"
         with patch.dict(sys.modules, {"pipeline": pipeline}), patch.object(sys, "path", sys.path.copy()), \
                 patch.object(install, "preflight"), \
+                patch.object(install, "install_native", install_with_optional_wipe), \
                 patch.object(starter_install, "load_native_bundle", return_value=(manifest, files)):
             with patch.object(sys, "argv", argv):
                 install.main()
             self.passphrase.assert_not_called()
-            self.assertFalse(state.exists())
+            self.assertEqual(state.exists(), clean)
+            self.assertFalse(self.args.backup_dir.exists())
             with patch.object(sys, "argv", [*argv, "--apply"]):
                 install.main()
         self.assert_preseeded_wifi()

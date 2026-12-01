@@ -105,14 +105,16 @@ def load_native_bundle(path, digest):
     return manifest, files
 
 
-def install_native_locked(adb, args, manifest, files, name, *, wifi=None):
-    """First-install only. Never move, import or erase an old enrollment."""
+def install_native_locked(adb, args, manifest, files, name, *, wifi=None, wipe=None):
+    """Stage a fresh install with no imported enrollment."""
     store = STORE + "/native-ab-v1"
     next_data = "/data/.encore-native-next"
-    adb.shell(f'for p in {STORE} {STATE} {next_data}; do test ! -e "$p"; test ! -L "$p"; done')
-    for mount, required in (("/cache", (2 * len(files["rootfs.tar.gz"]) >> 10) + 8192), ("/data", 8192)):
-        if int(adb.shell(f"df -Pk {mount} | awk 'END {{print $4}}'")) < required:
-            raise ValueError(f"insufficient space for native install on {mount}")
+    space = (("/cache", (2 * len(files["rootfs.tar.gz"]) >> 10) + 8192), ("/data", 8192))
+    if wipe is None:
+        adb.shell(f'for p in {STORE} {STATE} {next_data}; do test ! -e "$p"; test ! -L "$p"; done')
+        for mount, required in space:
+            if int(adb.shell(f"df -Pk {mount} | awk 'END {{print $4}}'")) < required:
+                raise ValueError(f"insufficient space for native install on {mount}")
     paths = {"boot_a": "/dev/block/mmcblk0p10", "boot_b": "/dev/block/mmcblk0p11",
              "recovery": P12, "misc": "/dev/block/mmcblk0p8"}
     backups = {name: adb.shell(f"cat {partition}") for name, partition in paths.items()}
@@ -137,6 +139,8 @@ def install_native_locked(adb, args, manifest, files, name, *, wifi=None):
             os.fsync(fd)
         finally:
             os.close(fd)
+    if wipe is not None:
+        wipe(adb, space)
     adb.shell(f"umask 077; mkdir -p {store}/slots/a {store}/slots/b; mkdir {next_data}")
     for slot in "ab":
         adb.write(f"{store}/slots/{slot}/rootfs.tar.gz", files["rootfs.tar.gz"])

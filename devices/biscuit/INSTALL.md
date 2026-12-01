@@ -6,13 +6,54 @@ saved Wi-Fi and Home Assistant pairing.** It keeps TWRP and both Fire OS system
 partitions intact. To keep your setup, use
 [signed OTA updates](packaging/README.md#signed-native-ab-pilot) instead.
 
-## Before you start
+## One-command clean install from recovery
+
+First use the [Amonet Biscuit guide on XDA](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/)
+to unlock the Dot and install the Biscuit TWRP that matches its boot chain.
+Encore does not unlock the Dot, download or flash TWRP, or change either Fire OS
+system partition. An unlocked bootloader without working TWRP is not enough.
+Run from a full Encore source checkout on Linux or macOS with the host tools
+listed below (`gh` must be authenticated). Budget host disk space for full raw
+cache and userdata backups as well as the release download.
+
+Boot the Dot into its installed TWRP as described in the Amonet guide. The
+installer starts in recovery; it does not use fastboot. Connect just one USB
+ADB device, or pass its exact `--serial` from `adb devices`. The default selects
+the highest version among published immutable signed Biscuit native releases,
+including Dev releases. To pin a version, use `--version 0.10.0-dev.12`
+(or the full `biscuit-v0.10.0-dev.12` tag).
+
+```sh
+python3 devices/biscuit/packaging/clean_install.py --apply
+```
+
+**`--apply` backs up and then wipes all contents of `/cache` and `/data`,**
+including previous Encore state and internal storage. The script prints the
+temporary private backup location under your home directory, or use
+`--backup-dir` to choose a new directory. It checks that the Dot is in TWRP,
+verifies the signed release and both installed boot slots, and checks that the
+recovery partition is unchanged before rebooting. To independently pin recovery, pass
+`--twrp-sha256` with the trusted hash of the **full installed partition**, not
+the hash of a shorter recovery image file.
+
+After a verified install and accepted reboot request, the installer deletes its
+temporary backups. It does not wait for Encore to boot. If installation or the
+reboot request fails, it leaves any backup files in place and prints their path.
+If the Dot is still in TWRP, inspect the error and backups before retrying.
+Omit `--apply` to run preflight without wiping or installing. After a successful
+boot, continue with
+[Wi-Fi, Home Assistant and voice setup](#5-set-up-wi-fi-home-assistant-and-voice).
+
+The manual procedure below is also available for an already downloaded release
+or when more control over recovery and backups is needed.
+
+## Before you start the manual procedure
 
 - An unlocked Dot with Biscuit TWRP, root ADB, and the SHA-256 of the **full
   recovery partition** from a trusted independent source. Encore doesn't unlock
   the Dot or provide TWRP. See [recovery and firmware requirements](packaging/README.md#private-persistent-arm64-starter).
 - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools),
-  Git, GitHub CLI (`gh`), Python 3, and OpenSSL with Ed25519 support.
+  Git, GitHub CLI (`gh`), Python 3.12+, and OpenSSL with Ed25519 support.
 - Space on your computer for private backups of cache, userdata, and boot partitions.
 
 ## 1. Download the signed release

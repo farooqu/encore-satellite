@@ -6,6 +6,10 @@ historical ARMv7 packages nor RAM-root trial artifacts are install inputs.
 
 ## Signed native A/B pilot
 
+For the one-command installer and its unlocked Biscuit TWRP prerequisite,
+see [One-command clean install](../INSTALL.md#one-command-clean-install-from-recovery).
+The lower-level manual installer below does not wipe for you.
+
 Use the `biscuit-native-signed` candidate directory from the
 [GitHub signing workflow](../../../release/publishing.md#biscuit-native-ab-github-signing),
 not the unsigned seed or the OTA ZIP by itself. From the candidate's exact

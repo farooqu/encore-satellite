@@ -383,7 +383,7 @@ def apply_locked(args, adb, manifest, files, store, name, recovery, image):
     # No automatic reboot: the USB recovery connection is the user's escape path.
 
 
-def install_native(args):
+def install_native(args, *, clean=None):
     # The same full receipt check used before GitHub release retention. No
     # locally hashed or unsigned seed can reach the native installer.
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
@@ -392,19 +392,30 @@ def install_native(args):
     receipt = verify(args.candidate, args.public_key, args.receipt_sha256)
     if receipt["target"] != "biscuit" or not native_starter(receipt):
         raise ValueError("signed native Biscuit candidate required")
+    if clean is not None:
+        clean.check_release(receipt)
     artifact = receipt["artifact"]
     manifest, files = starter_install.load_native_bundle(args.candidate / artifact["name"], artifact["sha256"])
     name = device_name(args.serial, args.name)
     adb = ADB(args.serial)
+    if clean is not None:
+        clean.check_recovery(adb)
     preflight(adb, native=True)
     starter_install.check_stock_firmware(adb)
     recovery = adb.shell("sha256sum /dev/block/mmcblk0p12").decode().split()[0]
-    if recovery != args.twrp_sha256:
+    if clean is not None and args.twrp_sha256 is None:
+        if not re.fullmatch(r"[0-9a-f]{64}", recovery):
+            raise ValueError("could not read a valid recovery partition SHA-256")
+        # Use the measured digest for backup and final read-back, not as an identity pin.
+        args.twrp_sha256 = recovery
+    elif recovery != args.twrp_sha256:
         raise ValueError("current full recovery partition does not match the independently reviewed TWRP hash")
     if not args.apply:
-        print(f"Read-only signed native preflight passed for {name}. Apply checks empty state and retains full backup before writes.")
+        print(f"Read-only signed native preflight passed for {name}.")
         return
     wifi = prompt_wifi(args.wifi_ssid)
+    if clean is not None:
+        clean.backup(adb, args.backup_dir.parent, len(files["rootfs.tar.gz"]))
     for mount, number in (("/cache", 15), ("/data", 16)):
         adb.shell(f"mountpoint -q {mount} || mount {mount}; "
                   f"source=$(awk '$2 == \"{mount}\" && $3 == \"ext4\" && $4 ~ /^rw(,|$)/ {{print $1}}' /proc/mounts); "
@@ -412,7 +423,8 @@ def install_native(args):
     lock = "/cache/.encore-install-lock"
     adb.shell(f"umask 077; mkdir {lock}")
     try:
-        starter_install.install_native_locked(adb, args, manifest, files, name, wifi=wifi)
+        starter_install.install_native_locked(adb, args, manifest, files, name, wifi=wifi,
+                                              wipe=clean.wipe if clean is not None else None)
     finally:
         adb.shell(f"rmdir {lock}")
 
