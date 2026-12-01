@@ -1,0 +1,165 @@
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/btm_core.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/btm_core.c
+@@ -718,7 +718,6 @@
+ 			ret = 0;
+ 
+ 		} while (0);
+-		mtk_wcn_stp_ctx_restore();
+ 		break;
+ 
+ #if CFG_WMT_LTE_COEX_HANDLING
+@@ -864,11 +863,44 @@
+ 	return bRet;
+ }
+ 
++static INT32 stp_btm_run_dump_recovery(MTKSTP_BTM_T *stp_btm)
++{
++	STP_BTM_OP op = { 0 };
++	INT32 collect;
++
++	if (atomic_cmpxchg(&stp_btm->dump_state, STP_DUMP_PENDING,
++			   STP_DUMP_RUNNING) != STP_DUMP_PENDING)
++		return 0;
++
++	/* Do not delay recovery for optional diagnostics under queue pressure. */
++	osal_lock_unsleepable_lock(&stp_btm->wq_spinlock);
++	collect = RB_COUNT(&stp_btm->rFreeOpQ) >= 2;
++	osal_unlock_unsleepable_lock(&stp_btm->wq_spinlock);
++	if (collect) {
++		op.opId = STP_OPID_BTM_PAGED_DUMP;
++		_stp_btm_handler(stp_btm, &op);
++		op.opId = STP_OPID_BTM_PAGED_TRACE;
++		_stp_btm_handler(stp_btm, &op);
++	} else {
++		STP_BTM_WARN_FUNC("dump work pool exhausted; skipping optional diagnostics\n");
++	}
++
++	if (mtk_wcn_stp_ctx_restore()) {
++		op.opId = STP_OPID_BTM_RST;
++		_stp_btm_handler(stp_btm, &op);
++		stp_btm_reset_btm_wq(stp_btm);
++		mtk_wcn_stp_coredump_start_ctrl(0);
++	}
++	atomic_set_release(&stp_btm->dump_state, STP_DUMP_IDLE);
++	return 1;
++}
++
+ static INT32 _stp_btm_wait_for_msg(void *pvData)
+ {
+ 	MTKSTP_BTM_T *stp_btm = (MTKSTP_BTM_T *) pvData;
+ 
+-	return (!RB_EMPTY(&stp_btm->rActiveOpQ)) || osal_thread_should_stop(&stp_btm->BTMd);
++	return atomic_read(&stp_btm->dump_state) == STP_DUMP_PENDING ||
++		(!RB_EMPTY(&stp_btm->rActiveOpQ)) || osal_thread_should_stop(&stp_btm->BTMd);
+ }
+ 
+ static INT32 _stp_btm_proc(void *pvData)
+@@ -894,6 +926,9 @@
+ 			break;
+ 		}
+ 
++		if (stp_btm_run_dump_recovery(stp_btm))
++			continue;
++
+ 		/* get Op from activeQ */
+ 		pOp = _stp_btm_get_op(stp_btm, &stp_btm->rActiveOpQ);
+ 
+@@ -1219,6 +1254,7 @@
+ 
+ 	osal_unsleepable_lock_init(&stp_btm->wq_spinlock);
+ 	osal_event_init(&stp_btm->STPd_event);
++	atomic_set(&stp_btm->dump_state, STP_DUMP_IDLE);
+ 	stp_btm->wmt_notify = wmt_lib_btm_cb;
+ 
+ 	RB_INIT(&stp_btm->rFreeOpQ, STP_BTM_OP_BUF_SIZE);
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/stp_core.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/stp_core.c
+@@ -2366,14 +2366,14 @@
+ 				/*Trace32 Dump */
+ 				if (STP_IS_ENABLE_DBG(stp_core_ctx) &&
+ 					(stp_core_ctx.parser.type == STP_TASK_INDX)) {
+-					if (0 != stp_core_ctx.rx_counter) {
++					if (stp_core_ctx.rx_counter &&
++						    atomic_cmpxchg(&stp_core_ctx.btm->dump_state,
++								   STP_DUMP_IDLE, STP_DUMP_PREPARING) == STP_DUMP_IDLE) {
+ 						STP_SET_READY(stp_core_ctx, 0);
+ 						mtk_wcn_stp_ctx_save();
+-						STP_INFO_FUNC("++ start to read paged dump and paged trace ++\n");
+-						stp_btm_notify_wmt_dmp_wq(stp_core_ctx.btm);
+-						stp_btm_notify_wmt_trace_wq(stp_core_ctx.btm);
+-						STP_INFO_FUNC("++ start to read paged dump and paged trace --\n");
+-
++						/* Publish work without allocating a BTM operation. */
++						atomic_set_release(&stp_core_ctx.btm->dump_state, STP_DUMP_PENDING);
++						osal_trigger_event(&stp_core_ctx.btm->STPd_event);
+ 					}
+ 					STP_WARN_FUNC("[len=%d][type=%d]\n%s\n",
+ 						stp_core_ctx.rx_counter,
+@@ -3567,22 +3567,17 @@
+ 	STP_INFO_FUNC("exit --\n");
+ }
+ 
+-VOID mtk_wcn_stp_ctx_restore(void)
++INT32 mtk_wcn_stp_ctx_restore(void)
+ {
+ 	STP_INFO_FUNC("start ++\n");
+ 	mtk_wcn_stp_coredump_start_ctrl(0);
+ 	mtk_wcn_stp_set_wmt_evt_err_trg_assert(0);
+ 	stp_psm_set_sleep_enable(stp_core_ctx.psm);
+-	stp_btm_reset_btm_wq(STP_BTM_CORE(stp_core_ctx));
+-
+-	if (STP_IS_ENABLE_RST(stp_core_ctx))
+-		stp_btm_notify_wmt_rst_wq(STP_BTM_CORE(stp_core_ctx));
+-	else
+-		STP_INFO_FUNC("No to launch whole chip reset! for debugging purpose\n");
+ #if STP_RETRY_OPTIMIZE
+ 	g_retry_times = 0;
+ #endif
+ 	STP_INFO_FUNC("exit --\n");
++	return STP_IS_ENABLE_RST(stp_core_ctx);
+ }
+ 
+ INT32 mtk_wcn_stp_wmt_evt_err_trg_assert(void)
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/include/btm_core.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/include/btm_core.h
+@@ -21,6 +21,7 @@
+ #ifndef _BTM_CORE_H
+ #define _BTM_CORE_H
+ 
++#include <linux/atomic.h>
+ #include "osal_typedef.h"
+ #include "osal.h"
+ #include "stp_wmt.h"
+@@ -45,6 +46,13 @@
+ 
+ #define STP_PAGED_DUMP_TIME_LIMIT 3500
+ #define STP_FULL_DUMP_TIME 3
++
++enum stp_dump_state {
++	STP_DUMP_IDLE,
++	STP_DUMP_PREPARING,
++	STP_DUMP_PENDING,
++	STP_DUMP_RUNNING,
++};
+ /*******************************************************************************
+ *                    E X T E R N A L   R E F E R E N C E S
+ ********************************************************************************
+@@ -87,6 +95,7 @@
+ 	OSAL_OP_Q rFreeOpQ;	/* free op queue */
+ 	OSAL_OP_Q rActiveOpQ;	/* active op queue */
+ 	OSAL_OP arQue[STP_BTM_OP_BUF_SIZE];	/* real op instances */
++	atomic_t dump_state;
+ 
+ 	/*wmt_notify */
+ 	INT32 (*wmt_notify)(MTKSTP_BTM_WMT_OP_T);
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/include/stp_core.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/include/stp_core.h
+@@ -617,7 +617,7 @@
+ extern INT32 mtk_wcn_stp_lpbk_ctrl(ENUM_BTIF_LPBK_MODE mode);
+ extern INT32 mtk_wcn_stp_logger_ctrl(ENUM_BTIF_DBG_ID flag);
+ extern VOID mtk_wcn_stp_ctx_save(VOID);
+-extern VOID mtk_wcn_stp_ctx_restore(VOID);
++extern INT32 mtk_wcn_stp_ctx_restore(VOID);
+ extern INT32 mtk_wcn_stp_wmt_evt_err_trg_assert(VOID);
+ extern VOID mtk_wcn_stp_set_wmt_evt_err_trg_assert(UINT32 value);
+ extern UINT32 mtk_wcn_stp_get_wmt_evt_err_trg_assert(VOID);

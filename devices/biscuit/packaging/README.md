@@ -289,6 +289,17 @@ or a completed chip reset, not a latched notification. An empty wake is not
 an I/O error. The starter uses the pinned `-encore-biscuit-arm64-stpfix1`
 kernel with the retained `audiofix1` rootfs as its userspace input.
 
+New kernel builds append `-btm1` for `btm-reset-fallback.patch`. The MediaTek
+driver's full-mode dump parser could exhaust its shared work pool and leave
+the radio in dump mode without a reset request. The existing worker now
+handles one dump and recovery request at a time without allocating from that
+pool. With fewer than two slots free it logs that it skipped optional
+diagnostics and requests the existing whole-chip reset if auto-reset is enabled.
+This does not fix what triggers the firmware dump. On a bench unit, verify
+post-reset Wi-Fi association and traffic from the AP and a LAN peer, Bluetooth
+recovery, and an unchanged Linux boot ID; local carrier alone is not recovery.
+The private starter's retained Image/DTB policy is unchanged.
+
 ## Contracts implemented
 
 - Microphone capture requires this kernel's standalone privacy node to report
