@@ -1,7 +1,7 @@
-diff --git a/conn_soc/common/mt8163/mtk_wcn_consys_hw.c b/conn_soc/common/mt8163/mtk_wcn_consys_hw.c
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/mt8163/mtk_wcn_consys_hw.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/mt8163/mtk_wcn_consys_hw.c
 index dc5a412..88a4db9 100644
---- a/conn_soc/common/mt8163/mtk_wcn_consys_hw.c
-+++ b/conn_soc/common/mt8163/mtk_wcn_consys_hw.c
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/mt8163/mtk_wcn_consys_hw.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/mt8163/mtk_wcn_consys_hw.c
 @@ -30,7 +30,6 @@
  #endif /* defined(CONFIG_MTK_CLKMGR) */
  #include <linux/pinctrl/consumer.h>

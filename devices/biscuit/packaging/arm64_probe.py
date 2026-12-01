@@ -98,11 +98,8 @@ def main():
     roots[0].rename(source)
     (output / "unpack").rmdir()
     for name in patches:
-        cwd = source
-        if name == "arm64-connectivity.patch":
-            cwd /= "drivers/misc/mediatek/mt8163-connectivity"
         with (HERE / name).open("rb") as patch:
-            subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=cwd,
+            subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=source,
                            stdin=patch, check=True)
     # The pinned upstream archive is a build input, not the corresponding
     # source to redistribute for the zero-padded kernel.
