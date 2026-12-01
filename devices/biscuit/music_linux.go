@@ -403,15 +403,17 @@ func (d *biscuitControls) writable() controls.Bindings {
 		}
 		return d.broadcast()
 	}
-	bindings = append(bindings,
-		speakerVolume.Bind(func(_ *esphome.Conn, v *api.NumberCommandRequest) error {
-			return report(d.player.setOutputVolume(v.State))
-		}),
-		controls.SpeakerMute.Bind(func(_ *esphome.Conn, v *api.SwitchCommandRequest) error {
-			d.player.setOutputMute(v.State)
-			return d.broadcast()
-		}),
-	)
+	if d.player != nil {
+		bindings = append(bindings,
+			speakerVolume.Bind(func(_ *esphome.Conn, v *api.NumberCommandRequest) error {
+				return report(d.player.setOutputVolume(v.State))
+			}),
+			controls.SpeakerMute.Bind(func(_ *esphome.Conn, v *api.SwitchCommandRequest) error {
+				d.player.setOutputMute(v.State)
+				return d.broadcast()
+			}),
+		)
+	}
 	if d.announcements != nil {
 		bindings = append(bindings, controls.Announcements.Bind(d.announcements.Command))
 	}
@@ -477,8 +479,10 @@ func (d *biscuitControls) Handle(ctx context.Context, c *esphome.Conn, msg proto
 		if d.management != nil {
 			// The Proxy's standalone handler ends the listing itself. Compose
 			// its one fixed entity here so all Linux-only actions precede Done.
-			if err := d.Proxy.ListControls(c); err != nil {
-				return err
+			if d.Proxy != nil {
+				if err := d.Proxy.ListControls(c); err != nil {
+					return err
+				}
 			}
 			// Management actions terminate the combined entity list exactly once.
 			return d.management.actions.Handle(ctx, c, msg)
@@ -504,20 +508,24 @@ func (d *biscuitControls) Handle(ctx context.Context, c *esphome.Conn, msg proto
 			return d.broadcast()
 		}
 	}
-	return d.Proxy.Handle(ctx, c, msg)
+	if d.Proxy != nil {
+		return d.Proxy.Handle(ctx, c, msg)
+	}
+	return nil
 }
 func (d *biscuitControls) state(c *esphome.Conn) error {
 	// Serialize snapshots and delivery so concurrent key/API broadcasts cannot
 	// send an older volume after a newer one on the same subscription.
 	d.stateMu.Lock()
 	defer d.stateMu.Unlock()
-	volume, muted := d.player.outputState()
-	states := []proto.Message{
-		&api.NumberStateResponse{Key: speakerVolumeKey, State: volume},
-		&api.SwitchStateResponse{Key: speakerMuteKey, State: muted},
-	}
-	if d.announcements != nil {
-		states = append(states, d.announcements.State(volume/100))
+	var states []proto.Message
+	if d.player != nil {
+		volume, muted := d.player.outputState()
+		states = append(states, &api.NumberStateResponse{Key: speakerVolumeKey, State: volume},
+			&api.SwitchStateResponse{Key: speakerMuteKey, State: muted})
+		if d.announcements != nil {
+			states = append(states, d.announcements.State(volume/100))
+		}
 	}
 	if d.ring != nil {
 		states = append(states, d.ring.states()...)
@@ -567,24 +575,30 @@ func (d *biscuitControls) ConnClosed(c *esphome.Conn) {
 	if d.microphone != nil {
 		d.microphone.Unsubscribe(c)
 	}
-	d.Proxy.ConnClosed(c)
+	if d.Proxy != nil {
+		d.Proxy.ConnClosed(c)
+	}
 }
 func (d *biscuitControls) run(ctx context.Context, info esphome.Info) {
 	var workers sync.WaitGroup
-	workers.Go(func() { d.Proxy.Run(ctx) })
+	if d.Proxy != nil {
+		workers.Go(func() { d.Proxy.Run(ctx) })
+	}
 	if d.music != nil {
 		workers.Go(func() { d.music.Run(ctx, info) })
 	}
-	workers.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-d.player.volumeChanged:
-				_ = d.broadcast()
+	if d.player != nil {
+		workers.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-d.player.volumeChanged:
+					_ = d.broadcast()
+				}
 			}
-		}
-	})
+		})
+	}
 	if d.announcements != nil {
 		workers.Go(func() { d.announcements.Run(ctx) })
 		workers.Go(func() {
@@ -610,7 +624,9 @@ func (d *biscuitControls) Serve(ctx context.Context, l net.Listener, info esphom
 	if key.IsZero() {
 		return errors.New("dot: a nonzero Noise key is required")
 	}
-	info.BluetoothFeatures = d.Features()
+	if d.Proxy != nil {
+		info.BluetoothFeatures = d.Features()
+	}
 	info.VoiceFeatures = 0 // Common controls are not a second Assist voice endpoint.
 	if d.music != nil {
 		info.Sendspin = d.music.sendspinPairing

@@ -39,6 +39,14 @@ func main() {
 	}
 	probeReference := len(os.Args) == 2 && os.Args[1] == "--probe-aec-reference"
 	if err = biscuit.Run(ctx, c, probeReference); err != nil {
-		log.Fatal(err)
+		if _, markerErr := os.Stat("/run/encore/native-ab"); markerErr != nil {
+			log.Fatal(err)
+		}
+		log.Printf("dot: voice runtime stopped: %v", err)
+		if ctx.Err() == nil {
+			if err = biscuit.RunNativeManagement(ctx, c); err != nil {
+				log.Fatal(err)
+			}
+		}
 	}
 }
