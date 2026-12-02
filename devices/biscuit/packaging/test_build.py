@@ -66,6 +66,13 @@ class RecoveryTest(unittest.TestCase):
 
 
 class PayloadTest(unittest.TestCase):
+    def test_native_kernel_supports_dhcp_renewal(self):
+        # Initial DHCP uses AF_PACKET, but renewal needs SO_BINDTODEVICE.
+        # Without NETDEVICES Linux returns ENOPROTOOPT and udhcpc exits.
+        # arm64_probe checks every enabled fragment option after olddefconfig.
+        config = (HERE / "arm64-probe.fragment").read_text().splitlines()
+        self.assertIn("CONFIG_NETDEVICES=y", config)
+
     def test_arm64_probe_requires_native_bounded_4k_image(self):
         image = bytearray(97)
         image[56:60] = b"ARM\x64"

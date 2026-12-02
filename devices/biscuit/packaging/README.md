@@ -332,6 +332,24 @@ The builder checks config requirements after `olddefconfig`, and refuses a
 manifest if recorded source inputs changed during compilation. It records
 local build input hashes alongside the pinned kernel source revision.
 
+The native kernel requires `CONFIG_NETDEVICES=y` for `SO_BINDTODEVICE`.
+The retained Dev21 configuration omitted it: BusyBox 1.37.0 could acquire an
+initial DHCP lease through an `AF_PACKET` socket, but exited with
+`can't bind to interface wlan0: Protocol not available` when switching to a
+UDP socket for renewal. A 12-hour lease reaches this path after six hours.
+This is separate from the radio firmware assert and dump-recovery defects.
+The build checks that this option survives Kconfig, and `make biscuit-check`
+guards its presence in the native fragment. Existing images need rebuilding;
+the DHCP supervisor's restart policy is unchanged.
+
+For runtime verification on an explicitly authorized disposable bench boot,
+acquire a lease, send one `SIGUSR1` to that boot's `udhcpc` process to request
+renewal, and check for a DHCP ACK, the `renew` hook, and a still-running client.
+Use the same userspace/server with old and corrected kernels: the old kernel
+should produce the bind error and exit before sending a renewal; the corrected
+kernel must complete renewal. This avoids waiting six hours. A fragment check
+or socket-object compilation alone is not a completed runtime renewal test.
+
 `stp-read.patch` makes `/dev/stpbt` blocking reads wait for queued RX bytes
 or a completed chip reset, not a latched notification. An empty wake is not
 an I/O error. The starter uses the pinned `-encore-biscuit-arm64-stpfix1`
