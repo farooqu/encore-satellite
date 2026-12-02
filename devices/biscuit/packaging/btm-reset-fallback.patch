@@ -1,6 +1,115 @@
 --- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/btm_core.c
 +++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/btm_core.c
-@@ -718,7 +718,6 @@
+@@ -13,11 +13,13 @@
+ */
+ #include <asm/atomic.h>
++#include <linux/io.h>
+ 
+ #include "osal_typedef.h"
+ #include "osal.h"
+ #include "stp_dbg.h"
+ #include "stp_core.h"
+ #include "btm_core.h"
+ #include "wmt_plat.h"
++#include "mtk_wcn_consys_hw.h"
+ 
+ #define PFX_BTM                         "[STP-BTM] "
+@@ -416,6 +418,7 @@
+ 			ENUM_HOST_DUMP_STATE host_state;
+ 			ENUM_CHIP_DUMP_STATE chip_state;
+ 			UINT32 dump_phy_addr = 0;
++			UINT32 dump_offset;
+ 			UINT8 *dump_vir_addr = NULL;
+ 			UINT32 dump_len = 0;
+ 			UINT32 isEnd = 0;
+@@ -461,20 +464,28 @@
+ 				break;
+ 			}
+ 
+-			dump_vir_addr = wmt_plat_get_emi_virt_add(dump_phy_addr - p_ecsi->emi_phy_addr);
++			dump_offset = dump_phy_addr - p_ecsi->emi_phy_addr;
++			dump_len = wmt_plat_get_dump_info(
++				p_ecsi->p_ecso->emi_apmem_ctrl_chip_sync_len);
++			if (dump_offset >= CONSYS_EMI_MEM_SIZE ||
++			    dump_len > CONSYS_EMI_MEM_SIZE - dump_offset ||
++			    dump_len > sizeof(g_paged_dump_buffer)) {
++				STP_BTM_ERR_FUNC("invalid paged dump range\n");
++				ret = -EINVAL;
++				break;
++			}
++			dump_vir_addr = wmt_plat_get_emi_virt_add(dump_offset);
+ 			if (!dump_vir_addr) {
+ 				STP_BTM_ERR_FUNC("get paged dump phy address fail\n");
+ 				ret = -2;
+ 				break;
+ 			}
+-			dump_len = wmt_plat_get_dump_info(
+-				p_ecsi->p_ecso->emi_apmem_ctrl_chip_sync_len);
+ 			STP_BTM_INFO_FUNC("dump_phy_ddr(%08x),dump_vir_add(0x%p),dump_len(%d)\n",
+ 				dump_phy_addr, dump_vir_addr, dump_len);
+ 
+ 			/*move dump info according to dump_addr & dump_len */
+ #if 1
+-			osal_memcpy(&g_paged_dump_buffer[0], dump_vir_addr, dump_len);
++			memcpy_fromio(g_paged_dump_buffer, (const void __iomem *)dump_vir_addr, dump_len);
+ 			_stp_dump_emi_dump_buffer(&g_paged_dump_buffer[0], dump_len);
+ 
+ 			if (0 == page_counter) {	/* do fw assert infor paser in first paged dump */
+@@ -656,8 +667,10 @@
+ 			UINT32 ctrl_val = 0;
+ 			UINT32 loop_cnt1 = 0;
+ 			UINT32 buffer_start = 0;
+ 			UINT32 buffer_idx = 0;
++			UINT32 trace_offset;
++			UINT32 trace_len;
+ 			UINT8 *dump_vir_addr = NULL;
+ 			P_CONSYS_EMI_ADDR_INFO p_ecsi;
+ 
+ 			p_ecsi = wmt_plat_get_emi_phy_add();
+@@ -684,30 +697,34 @@
+ 			/* buffer_len = buffer_idx - buffer_start; */
+ 			g_paged_trace_len = buffer_idx;
+ 			STP_BTM_INFO_FUNC("paged trace buffer addr(%08x),buffer_len(%d)\n", buffer_start, buffer_idx);
+-			dump_vir_addr = wmt_plat_get_emi_virt_add(buffer_start - p_ecsi->emi_phy_addr);
++			trace_offset = buffer_start - p_ecsi->emi_phy_addr;
++			trace_len = min_t(UINT32, buffer_idx, sizeof(g_paged_trace_buffer));
++			if (trace_offset >= CONSYS_EMI_MEM_SIZE ||
++			    trace_len > CONSYS_EMI_MEM_SIZE - trace_offset) {
++				STP_BTM_ERR_FUNC("invalid paged trace range\n");
++				ret = -EINVAL;
++				break;
++			}
++			dump_vir_addr = wmt_plat_get_emi_virt_add(trace_offset);
+ 			if (!dump_vir_addr) {
+ 				STP_BTM_ERR_FUNC("get vir dump address fail\n");
+ 				ret = -2;
+ 				break;
+ 			}
+-			osal_memcpy(&g_paged_trace_buffer[0], dump_vir_addr,
+-				    buffer_idx < STP_DBG_PAGED_TRACE_SIZE ? buffer_idx : STP_DBG_PAGED_TRACE_SIZE);
++			memcpy_fromio(g_paged_trace_buffer, (const void __iomem *)dump_vir_addr, trace_len);
+ 			/*moving paged trace according to buffer_start & buffer_len */
+ 			do {
+ 				int i = 0;
+-				int dump_len = 0;
+ 
+-				dump_len =
+-				    buffer_idx < STP_DBG_PAGED_TRACE_SIZE ? buffer_idx : STP_DBG_PAGED_TRACE_SIZE;
+ 				pr_warn("\n\n -- paged trace hex output --\n\n");
+-				for (i = 0; i < dump_len; i++) {
++				for (i = 0; i < trace_len; i++) {
+ 					if (i % 16 == 0)
+ 						pr_cont("\n");
+ 
+ 					pr_cont("%02x ", g_paged_trace_buffer[i]);
+ 				}
+ 				pr_warn("\n\n -- paged trace ascii output --\n\n");
+-				for (i = 0; i < dump_len; i++) {
++				for (i = 0; i < trace_len; i++) {
+ 					if (i % 64 == 0)
+ 						pr_cont("\n");
+ 					pr_cont("%c", g_paged_trace_buffer[i]);
+@@ -718,7 +735,6 @@
  			ret = 0;
  
  		} while (0);
@@ -8,7 +117,7 @@
  		break;
  
  #if CFG_WMT_LTE_COEX_HANDLING
-@@ -864,11 +863,44 @@
+@@ -864,11 +880,44 @@
  	return bRet;
  }
  
@@ -54,7 +163,7 @@
  }
  
  static INT32 _stp_btm_proc(void *pvData)
-@@ -894,6 +926,9 @@
+@@ -894,6 +943,9 @@
  			break;
  		}
  
@@ -64,7 +173,7 @@
  		/* get Op from activeQ */
  		pOp = _stp_btm_get_op(stp_btm, &stp_btm->rActiveOpQ);
  
-@@ -1219,6 +1254,7 @@
+@@ -1219,6 +1271,7 @@
  
  	osal_unsleepable_lock_init(&stp_btm->wq_spinlock);
  	osal_event_init(&stp_btm->STPd_event);

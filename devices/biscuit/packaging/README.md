@@ -337,15 +337,29 @@ or a completed chip reset, not a latched notification. An empty wake is not
 an I/O error. The starter uses the pinned `-encore-biscuit-arm64-stpfix1`
 kernel with the retained `audiofix1` rootfs as its userspace input.
 
-New kernel builds append `-btm1` for `btm-reset-fallback.patch`. The MediaTek
+The `-btm1` kernel introduced `btm-reset-fallback.patch`. The MediaTek
 driver's full-mode dump parser could exhaust its shared work pool and leave
 the radio in dump mode without a reset request. The existing worker now
 handles one dump and recovery request at a time without allocating from that
 pool. With fewer than two slots free it logs that it skipped optional
 diagnostics and requests the existing whole-chip reset if auto-reset is enabled.
-This does not fix what triggers the firmware dump. On a bench unit, verify
+
+On `-btm1`, retained logs showed the worker faulting before reset while
+collecting diagnostics. `-btm2` uses `memcpy_fromio()` for both paged dump and
+trace reads and validates that each copy fits the mapped region and its
+destination. This does not fix what triggers the firmware dump. To verify
+recovery after a naturally occurring firmware dump, check the reset result,
 post-reset Wi-Fi association and traffic from the AP and a LAN peer, Bluetooth
 recovery, and an unchanged Linux boot ID; local carrier alone is not recovery.
+
+`make biscuit-check` compiles the old and fixed
+paged dump/trace copy blocks directly from `btm-reset-fallback.patch`. Its
+synthetic I/O mapping rejects ordinary copies: the old blocks fail that
+contract and the fixed blocks pass byte-content, source-range, destination
+limit, trace truncation, and missing-mapping checks. This tests the driver's
+I/O API contract, not ARM instruction behavior or the overnight alignment
+fault. The host test does not trigger a firmware dump or test an assert on
+hardware. A period without asserts is not evidence of recovery or prevention.
 The private starter's retained Image/DTB policy is unchanged.
 
 ## Contracts implemented

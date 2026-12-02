@@ -1,9 +1,56 @@
 """The experimental payload cannot be mistaken for a release kernel."""
+from pathlib import Path
 import struct
+import subprocess
+import tempfile
 import unittest
 
 from arm64_probe import image_header, native_elf
 from package import arm_elf, validate_kernel
+
+HERE = Path(__file__).resolve().parent
+
+
+def patch_source(name, new=True):
+    """Read source excerpts carried by a patch, without diff metadata."""
+    return "\n".join(line[1:] for line in (HERE / name).read_text().splitlines()
+                     if line.startswith((" ", "+" if new else "-"))
+                     and not line.startswith(("+++", "---")))
+
+
+class RecoveryTest(unittest.TestCase):
+    def run_host_test(self, harness, headers, args=(), expected=0):
+        backup = HERE.parents[2] / ".amp/in/orb-backup"
+        backup.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=backup) as tmp:
+            build = Path(tmp)
+            for name, source in headers.items():
+                (build / name).write_text(source + "\n")
+            exe = build / "host-test"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", tmp,
+                            str(HERE / harness), "-o", str(exe)], check=True)
+            result = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+            return result.stdout
+
+    def test_dump_and_trace_copy_contract(self):
+        # Replay the old and fixed production copy blocks against a synthetic
+        # device mapping. Ordinary memcpy is rejected, never executed on I/O.
+        for new in (False, True):
+            source = patch_source("btm-reset-fallback.patch", new)
+            dump_start = "\t\t\tdump_offset =" if new else "\t\t\tdump_vir_addr ="
+            trace_start = "trace_offset =" if new else "dump_vir_addr ="
+            dump = source.split(dump_start, 1)[1].split("_stp_dump_emi_dump_buffer", 1)[0]
+            trace = source.split("/* buffer_len = buffer_idx - buffer_start; */", 1)[1]
+            trace = trace.split(trace_start, 1)[1].split("/*moving paged trace", 1)[0]
+            # The dump copy lives inside a larger #if block outside this excerpt.
+            headers = {"btm_dump_copy_under_test.h": (dump_start + dump).replace("#if 1\n", ""),
+                       "btm_trace_copy_under_test.h": trace_start + trace}
+            with self.subTest(variant="fixed" if new else "old"):
+                output = self.run_host_test("test_btm_copy.c", headers,
+                                            args=() if new else ("old",), expected=0 if new else 1)
+                if not new:
+                    self.assertEqual(output, "dump: ordinary copy rejected\ntrace: ordinary copy rejected\n")
 
 
 class PayloadTest(unittest.TestCase):
