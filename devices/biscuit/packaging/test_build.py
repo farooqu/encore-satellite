@@ -19,6 +19,18 @@ def patch_source(name, new=True):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_optional_diagnostics_do_not_block_reset(self):
+        # Compile the production worker and breadcrumb functions, not a second
+        # implementation of their policy. All three are complete patch hunks.
+        source = patch_source("btm-recovery-log.patch")
+        functions = []
+        for start in ("static VOID stp_dbg_log_assert_signature(",
+                      "VOID stp_dbg_log_host_assert(",
+                      "static INT32 stp_btm_run_dump_recovery("):
+            functions.append(start + source.split(start, 1)[1].split("\n}", 1)[0] + "\n}")
+        self.run_host_test("test_btm_recovery.c", {
+            "btm_recovery_under_test.h": "\n".join(functions)})
+
     def run_host_test(self, harness, headers, args=(), expected=0):
         backup = HERE.parents[2] / ".amp/in/orb-backup"
         backup.mkdir(parents=True, exist_ok=True)

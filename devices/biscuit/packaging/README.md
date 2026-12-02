@@ -352,13 +352,48 @@ recovery after a naturally occurring firmware dump, check the reset result,
 post-reset Wi-Fi association and traffic from the AP and a LAN peer, Bluetooth
 recovery, and an unchanged Linux boot ID; local carrier alone is not recovery.
 
-`make biscuit-check` compiles the old and fixed
+`btm-recovery-log.patch` adds the same diagnostic breadcrumbs to either the
+old `-btm1` or fixed `-btm2` kernel source without changing reset policy. A
+RAM-only userspace logger on an already running build cannot add missing
+kernel breadcrumbs. New `-btm2-diag2` builds log `encore radio:` dump start,
+dump/trace return values or skip reason, and the WMT reset start and return
+value (0 success, 1 failed, 2 already ongoing). The system boot collector
+retains those messages with the boot ID in `/data/encore/diagnostics/radio/`,
+separate from the noisy, bounded system log. After a fresh successful reset it
+checks association and tries a single ping to the WLAN IPv4 gateway at most
+every five seconds for one minute. Logs record changes and the outcome, not
+network identifiers. A gateway reply is local reachability, not proof of a
+fresh DHCP lease, Home Assistant connectivity or Bluetooth recovery. No reply
+means unconfirmed, since a gateway may ignore ping. As with other boot logs,
+an abrupt power loss can drop the last unsynced batch.
+
+Compared with `diag1`, `diag2` records `host_assert_state` before any dump
+collection (including when collection is skipped). This is a locked snapshot
+of the driver's attribution fields, not proof of the initiating fault:
+`enabled=1` includes numeric `driver` and `reason`; `enabled=0` omits those
+fields because they can retain an earlier incident's values. `unavailable`
+means the attribution structure was absent. No host attribution does not
+prove a firmware-initiated assert, and the snapshot has no incident identity.
+After the existing firmware parser successfully extracts an assert signature,
+`assert_signature` retains at most 64 bytes with non-printable bytes replaced
+by `?`. It contains the parsed signature, not a raw dump or network identifiers.
+Its absence may mean collection was skipped, faulted, or could not parse the
+signature. These breadcrumbs do not change or harden the existing parser.
+Preserve boot IDs, kernel timestamps, and matching AP logs to distinguish
+precursors from consequences before proposing an assert-prevention change.
+Previously assembled `diag1` images do not contain these new breadcrumbs;
+they must be rebuilt with the new diagnostic version before testing them.
+
+`make biscuit-check` compiles the production recovery worker with host doubles
+that return ordinary diagnostic errors. The test verifies that reset is still
+requested, attribution is logged before collection, and the bounded signature
+cannot inject extra log lines. A second regression compiles the old and fixed
 paged dump/trace copy blocks directly from `btm-reset-fallback.patch`. Its
 synthetic I/O mapping rejects ordinary copies: the old blocks fail that
 contract and the fixed blocks pass byte-content, source-range, destination
 limit, trace truncation, and missing-mapping checks. This tests the driver's
 I/O API contract, not ARM instruction behavior or the overnight alignment
-fault. The host test does not trigger a firmware dump or test an assert on
+fault. Neither host test triggers a firmware dump or tests an assert on
 hardware. A period without asserts is not evidence of recovery or prevention.
 The private starter's retained Image/DTB policy is unchanged.
 
