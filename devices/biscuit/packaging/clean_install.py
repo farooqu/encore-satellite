@@ -75,7 +75,7 @@ awk -v c="$c" -v d="$d" -v mode={mode} '
   $3 == c || $3 == d || $5 ~ /^\\/(cache|data|sdcard)(\\/|$)/ {{
     for (i = 7; i <= NF && $i != "-"; i++) {{}}
     if ($(i+1) != "ext4") exit 1
-    if (mode == "inspect" && $3 == d && $4 == "/media" && $5 == "/sdcard") {{
+    if (mode == "inspect" && $3 == d && ($4 == "/media" || $4 == "/media/0") && $5 == "/sdcard") {{
       if (++media > 1) exit 1
       next
     }}

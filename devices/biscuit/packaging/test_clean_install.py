@@ -130,7 +130,7 @@ umount() {
 ''' + guard + body], check=True, env={"INFO": str(info), "UNMOUNTED": str(unmounted)})
 
             adb = SimpleNamespace(shell=fake_shell)
-            for mount in (media.replace("/media", "/"), media + media,
+            for mount in (media.replace("/media", "/"), media.replace("/media", "/media/1"), media + media,
                           media + "25 22 0:13 / /sdcard/nested rw - tmpfs tmpfs rw\n",
                           "22 21 0:13 / /data/mounted rw - tmpfs tmpfs rw\n",
                           "22 21 179:16 / /data rw - ext4 /dev/userdata rw\n"):
@@ -145,9 +145,15 @@ umount() {
                 installer.wipe(adb, [("/cache", 8192)])
             self.assertTrue(all(file.exists() for file in files))
             self.assertFalse(unmounted.exists())
-            installer.wipe(adb, [])
-            self.assertEqual(unmounted.read_text(), "/sdcard\n")
-            self.assertEqual(info.read_text(), expected)
-            self.assertEqual(list((root / "cache").iterdir()), [root / "cache/.encore-install-lock"])
-            self.assertEqual(list((root / "data").rglob("*")), [root / "data/lost+found"])
-            self.assertEqual(neighbor.read_bytes(), b"keep")
+            for alias in (media, media.replace("/media", "/media/0")):
+                with self.subTest(alias=alias):
+                    for file in files:
+                        file.write_bytes(b"old state")
+                    info.write_text(expected + alias)
+                    unmounted.unlink(missing_ok=True)
+                    installer.wipe(adb, [])
+                    self.assertEqual(unmounted.read_text(), "/sdcard\n")
+                    self.assertEqual(info.read_text(), expected)
+                    self.assertEqual(list((root / "cache").iterdir()), [root / "cache/.encore-install-lock"])
+                    self.assertEqual(list((root / "data").rglob("*")), [root / "data/lost+found"])
+                    self.assertEqual(neighbor.read_bytes(), b"keep")
