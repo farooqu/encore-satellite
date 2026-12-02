@@ -166,7 +166,7 @@ content are not logged. HTTPS uses normal certificate verification.
 Only one announcement fetch runs at a time, with one replaceable pending request.
 Stop, hardware privacy, owning HA connection loss and shutdown cancel fetching
 and flush output. Physical Action also stops an active announcement. Native wire
-audio cannot interleave with URL playback. Incubator receives protocol-2 device
+audio cannot interleave with URL playback. Incubator receives native device
 events `announcing` after the first accepted PCM and `announced` only after a
 successful physical drain. HA receives ordinary playing/idle states, not the
 unmapped protocol ANNOUNCING state. Failed or cancelled playback never claims
@@ -178,7 +178,7 @@ HA rediscovery and acoustic acceptance remain separate.
 
 The Dot advertises `wake_format=mixednet`, six model slots, max-pooling and a
 permanently resident spoken Stop model. Voice Incubator lowers microWakeWord
-TFLite models into MNB1 blobs and pushes them over protocol 2; the model loader
+TFLite models into MNB1 blobs and pushes them over the native protocol; the model loader
 does not download arbitrary URLs or run a TFLite interpreter. The pure-Go frontend and
 executor are ported from pinned Techo5; their licenses/provenance are retained in
 `core/wake/mixednet`, `core/wake/mwwfront` and `licenses/`, and included in the
@@ -422,7 +422,7 @@ default to DROP; OUTPUT is allowed. The package owns these device filter tables.
 | Inbound service | Policy |
 |---|---|
 | TCP 6053, ESPHome controls/Bluetooth proxy | Wi-Fi only; controls require the nonzero per-device Noise key. Unpaired starter builds listen only during the Action-authorized [first-pair window](packaging/README.md#add-the-esphome-controls-to-home-assistant). |
-| TCP 6055, native Voice Incubator protocol 2 | Listens only after ESPHome pairing, on Wi-Fi. **Unauthenticated**; use only on a trusted LAN/VLAN, never port-forward. |
+| TCP 6055, [native Voice Incubator protocol 3](../../docs/voice-experience.md#protocol-compatibility) | Listens only after ESPHome pairing, on Wi-Fi. **Unauthenticated**; use only on a trusted LAN/VLAN, never port-forward. |
 | UDP 5353 | mDNS multicast destinations and unicast replies on Wi-Fi. |
 | DHCP and selected ICMP/IPv6 discovery | Allowed on Wi-Fi for address configuration, diagnostics and network operation. |
 | Sendspin | Outbound authenticated connection only; optional discovery uses the existing Wi-Fi mDNS rule. |

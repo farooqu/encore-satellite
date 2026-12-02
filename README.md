@@ -17,7 +17,8 @@ Encore detects wake words on the device and handles the mic and speaker.
 Incubator checks the wake, picks the satellite that answers, and handles the
 conversation. Home Assistant runs the requested actions. I'd rather add features
 like timers to those projects so other satellites can use them too. See the
-[Voice PE comparison](docs/voice-experience.md) for differences by device.
+[protocol compatibility notes](docs/voice-experience.md#protocol-compatibility)
+and the [Voice PE comparison](docs/voice-experience.md#comparison-with-voice-pe).
 
 ## Install and set up
 

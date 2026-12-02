@@ -5,6 +5,43 @@ controls use a separate encrypted connection for those controls. The voice
 connection has no encryption or authentication. Keep it on a trusted LAN and
 don't forward its port.
 
+## Protocol compatibility
+
+**Biscuit advertises native wire protocol 3; Android advertises protocol 2.**
+[The Incubator backend](../backends/incubator/server.go) advertises 48 kHz
+playback only with a host that can play it. Capture remains 16 kHz mono PCM16.
+Android's playback and echo-cancellation reference remain at 16 kHz. The
+[native lab](../lab/incubator/README.md) pins app 0.3.2 (`38b573b`); it is the
+end-to-end protocol-2 baseline, not the latest upstream app reviewed.
+
+**Upstream reviewed on 2026-12-02:** [Voice PE firmware `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/tree/ecfad0eea7d46bb56a7b649148a8bf777313be49)
+and [Incubator app `ce1b6ea`](https://github.com/OHF-Voice/voice-incubator/tree/ce1b6ead99c2a7371a55eb5e17d78081304da517).
+
+- [Protocol 3](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/PROTOCOL.md#config), first shipped in [app 0.3.5](https://github.com/OHF-Voice/voice-incubator/releases/tag/v0.3.5),
+  adds `HELLO.output_sample_rates` and `CONFIG` (`0x15`) for optional 48 kHz
+  `AUDIO_OUT`. Capture is unchanged. The app
+  [only sends `CONFIG` if 48 kHz is offered](https://github.com/OHF-Voice/voice-incubator/blob/ce1b6ead99c2a7371a55eb5e17d78081304da517/voice_incubator/server.py#L2086-L2095).
+  As on Voice PE, each connection starts at 16 kHz and stays there unless
+  configured. Encore only considers the first `CONFIG`, before playback; a late
+  rate change must not reinterpret audio queued under the previous format.
+  Biscuit bypasses its interpolator for 48 kHz Incubator audio and retains it
+  for older apps and local 16 kHz announcements. Wire tests cover negotiation,
+  invalid and late `CONFIG`, reconnect fallback and intercom; the clocked mixer
+  test checks that native-rate samples reach the output unchanged.
+- The later [Voice PE wake-word optimization](https://github.com/OHF-Voice/firmware-voice-incubator/commit/ecfad0eea7d46bb56a7b649148a8bf777313be49)
+  uses ESP32-S3 kernels unavailable on Encore targets. Encore instead
+  uses independent accumulators in the portable Go dense loop without changing
+  model output; `TestPooledFirmwareReference` checks bit-exact parity.
+  The [app's weight alignment change](https://github.com/OHF-Voice/voice-incubator/commit/09c771205979ae2a84ce625b03d88d12ef6d9bc5)
+  keeps the existing MixedNet `MNB1` format and needs no Encore decoder change.
+
+The newer app and 48 kHz playback are not yet qualified end to end on hardware.
+On a physical Biscuit, try a reply, timer and intercom with a protocol-3 app,
+then reconnect with an older app and repeat at 16 kHz. Check playback duration,
+Stop and mute at both rates. For the next upstream review, compare the upstream
+`PROTOCOL.md`, firmware handlers and app handshake against these revisions, and
+keep the reviewed revisions separate from the lab pin.
+
 ## A turn from wake to reply
 
 1. Incubator sends compatible microWakeWord models in MixedNet format. Encore
