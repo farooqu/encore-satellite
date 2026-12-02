@@ -42,6 +42,13 @@ type Playback interface {
 	Flush()
 }
 
+// Playback48k extends the 16 kHz playback contract with native 48 kHz mono PCM.
+// Both rates share the same stream cancellation, drain and flush semantics.
+type Playback48k interface {
+	Playback
+	Write48k(context.Context, []int16) error
+}
+
 // PlaybackStream is implemented by outputs that can invalidate a whole stream
 // even when no Write or Drain is in progress. StreamContext must not block on
 // output. Use the child for the source, Writes and Drain; cancel its parent at

@@ -328,6 +328,32 @@ func TestMixerStopPrivacyAndEpochCannotAutoplay(t *testing.T) {
 	m.MusicEnd(2)
 }
 
+func TestMixerPlays48kVoiceWithoutInterpolation(t *testing.T) {
+	p := &mixerPCM{}
+	m := linux.NewMixer(p, testMixAhead)
+	defer m.Close()
+	m.SetVolume(1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// A short, asymmetric clip below the prebuffer threshold. Drain must let
+	// it play as-is, not interpolate or wait for another block.
+	if err := m.Write48k(ctx, []int16{12000, -4000, -12000, 7000}); err != nil {
+		t.Fatal(err)
+	}
+	drained := make(chan error, 1)
+	go func() { drained <- m.Drain(ctx) }()
+	pump(p, 3*testMixAhead)
+	if err := <-drained; err != nil {
+		t.Fatal(err)
+	}
+	heard := p.heardPCM()
+	want := []int16{12000, 12000, -4000, -4000, -12000, -12000, 7000, 7000}
+	start := slices.IndexFunc(heard, func(v int16) bool { return v != 0 })
+	if start < 0 || len(heard)-start < len(want) || !slices.Equal(heard[start:start+len(want)], want) || slices.ContainsFunc(heard[start+len(want):], func(v int16) bool { return v != 0 }) {
+		t.Fatal("48 kHz input did not play as four unchanged stereo frames")
+	}
+}
+
 func TestMixerVoiceInterpolationRejectsImagingAndFailsClosed(t *testing.T) {
 	p := &mixerPCM{}
 	m := linux.NewMixer(p, testMixAhead)

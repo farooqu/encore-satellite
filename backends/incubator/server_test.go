@@ -56,6 +56,15 @@ func (s *speaker) Drain(ctx context.Context) error {
 	}
 }
 
+type rateSpeaker struct {
+	speaker
+	native speaker
+}
+
+func (s *rateSpeaker) Write48k(ctx context.Context, pcm []int16) error {
+	return s.native.Write(ctx, pcm)
+}
+
 func start(t *testing.T, p *speaker) (*session.Engine, string) {
 	s, address := startServer(t, p, false)
 	return s.Engine, address
@@ -316,11 +325,19 @@ func TestNativeMonitoringRequiresIndicatorAndDoesNotReuseAudio(t *testing.T) {
 func TestNativeIntercomSeparatesCuesAndRelay(t *testing.T) {
 	for _, end := range []string{"peer", "local", "mute"} {
 		t.Run(end, func(t *testing.T) {
-			p := &speaker{}
-			e := session.New(p)
+			p := &rateSpeaker{}
+			var output audio.Playback = &p.speaker
+			heard := &p.speaker
+			if end == "peer" {
+				output, heard = p, &p.native
+			}
+			e := session.New(output)
 			s := &incubator.Server{Engine: e, Name: "test", MAC: "02:00:00:00:00:01", CallAEC: true, MonitorAEC: true}
 			c := connect(t, serveTest(t, s))
 			receive(t, c, 0x01)
+			if end == "peer" {
+				send(t, c, 0x15, []byte(`{"output_sample_rate":48000}`))
+			}
 			pcm := func(value byte) { send(t, c, 0x10, []byte{value, 0}) }
 			cue := func(value byte) {
 				send(t, c, 0x12, []byte(`{"type":"announcement","data":{"active":true}}`))
@@ -382,12 +399,53 @@ func TestNativeIntercomSeparatesCuesAndRelay(t *testing.T) {
 			if _, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Fatalf("relay terminator must not send a Drain ACK: %v", err)
 			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			if !slices.Equal(p.pcm, []int16{2, 3, 6}) {
-				t.Fatalf("speaker got %v; want only connect cue, live relay and end cue", p.pcm)
+			heard.mu.Lock()
+			defer heard.mu.Unlock()
+			if !slices.Equal(heard.pcm, []int16{2, 3, 6}) {
+				t.Fatalf("speaker got %v; want only connect cue, live relay and end cue", heard.pcm)
 			}
 		})
+	}
+}
+
+func TestNativePlaybackRateIsNegotiatedPerConnection(t *testing.T) {
+	p := &rateSpeaker{}
+	address := serveTest(t, &incubator.Server{Engine: session.New(p), Name: "test", MAC: "02:00:00:00:00:01"})
+	c := connect(t, address)
+	hello := object(t, receive(t, c, 0x01))
+	rates, _ := hello["output_sample_rates"].([]any)
+	if hello["protocol"] != float64(3) || hello["sample_rate"] != float64(16000) || !slices.Equal(rates, []any{float64(16000), float64(48000)}) {
+		t.Fatal(hello)
+	}
+	play := func(c net.Conn, value byte) {
+		send(t, c, 0x12, []byte(`{"type":"announcement","data":{"active":true}}`))
+		send(t, c, 0x10, []byte{value, 0})
+		send(t, c, 0x11, nil)
+		receive(t, c, 0x06)
+	}
+	send(t, c, 0x15, []byte(`{"output_sample_rate":48000}`))
+	play(c, 11)
+	send(t, c, 0x15, []byte(`{"output_sample_rate":16000}`)) // Cannot change after playback starts.
+	play(c, 23)
+	_ = c.Close()
+	c = reconnect(t, address)
+	send(t, c, 0x15, []byte(`{"output_sample_rate":44100}`))
+	play(c, 37)
+	_ = c.Close()
+	c = reconnect(t, address)
+	play(c, 41)                                              // A legacy app never sends CONFIG.
+	send(t, c, 0x15, []byte(`{"output_sample_rate":48000}`)) // Too late even without a valid CONFIG.
+	play(c, 59)
+	for _, test := range []struct {
+		out  *speaker
+		want []int16
+	}{{&p.speaker, []int16{37, 41, 59}}, {&p.native, []int16{11, 23}}} {
+		test.out.mu.Lock()
+		got := slices.Clone(test.out.pcm)
+		test.out.mu.Unlock()
+		if !slices.Equal(got, test.want) {
+			t.Fatalf("played %v, want %v", got, test.want)
+		}
 	}
 }
 

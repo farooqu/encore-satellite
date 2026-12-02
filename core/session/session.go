@@ -957,17 +957,34 @@ func (e *Engine) Handle(generation uint64, event Event) error {
 // Output and EndOutput are called serially by a backend reader. They release the
 // state lock during blocking playback so Stop/mute never queue behind a drain.
 func (e *Engine) Output(generation uint64, samples []int16) error {
-	return e.outputSamples(generation, 0, samples)
+	return e.OutputAtRate(generation, audio.SampleRate, samples)
+}
+
+func (e *Engine) Supports48k() bool {
+	_, ok := e.player.(audio.Playback48k)
+	return ok
+}
+
+func (e *Engine) OutputAtRate(generation uint64, rate int, samples []int16) error {
+	return e.outputSamples(generation, 0, rate, samples)
 }
 
 // OutputIntercom admits queued relay PCM only for its original monitor request.
-func (e *Engine) OutputIntercom(generation, monitorID uint64, samples []int16) error {
-	return e.outputSamples(generation, monitorID, samples)
+func (e *Engine) OutputIntercom(generation, monitorID uint64, rate int, samples []int16) error {
+	return e.outputSamples(generation, monitorID, rate, samples)
 }
 
-func (e *Engine) outputSamples(generation, monitorID uint64, samples []int16) error {
+func (e *Engine) outputSamples(generation, monitorID uint64, rate int, samples []int16) error {
 	if len(samples) == 0 || len(samples) > 2048 {
 		return errors.New("session: invalid output block")
+	}
+	write := e.player.Write
+	if rate != audio.SampleRate {
+		p, ok := e.player.(audio.Playback48k)
+		if rate != 48000 || !ok {
+			return errors.New("session: unsupported output sample rate")
+		}
+		write = p.Write48k
 	}
 	e.mu.Lock()
 	if generation != e.generation || e.link == nil {
@@ -1005,7 +1022,7 @@ func (e *Engine) outputSamples(generation, monitorID uint64, samples []int16) er
 	if discard {
 		return nil
 	}
-	err := e.player.Write(ctx, samples)
+	err := write(ctx, samples)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if context.Cause(ctx) == skippedOutput {

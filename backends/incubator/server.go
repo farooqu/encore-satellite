@@ -1,4 +1,4 @@
-// Package incubator implements the minimal native Voice Incubator protocol 2.
+// Package incubator implements native Voice Incubator protocols 2 and 3.
 // The protocol is unencrypted and unauthenticated: bind only to a trusted network.
 package incubator
 
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"strconv"
@@ -203,11 +204,16 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	}
 	monitorAEC := s.CallAEC && s.MonitorAEC
 	monitor := s.Monitor || monitorAEC
+	playback48k := s.Engine.Supports48k()
 	hello := map[string]any{
 		"protocol": 2, "name": s.Name, "mac": s.MAC, "model": "encore-core", "firmware": s.Version,
-		"sample_rate": 16000, "channels": 1, "bits_per_sample": 16,
+		"sample_rate": audio.SampleRate, "channels": 1, "bits_per_sample": 16,
 		"preroll_ms": audio.PreRollSamples * 1000 / audio.SampleRate,
 		"listen":     true, "aec": s.CallAEC, "monitor": monitor, "monitor_aec": monitorAEC, "intercom": monitorAEC,
+	}
+	if playback48k {
+		hello["protocol"] = 3
+		hello["output_sample_rates"] = []int{audio.SampleRate, 48000}
 	}
 	if s.EarlyTranscript {
 		hello["early_transcript"] = true
@@ -305,6 +311,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	defer func() { _ = l.Close(); <-done }()
 	type relayBlock struct {
 		monitorID uint64
+		rate      int
 		pcm       []int16
 	}
 	var relayID uint64
@@ -315,7 +322,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		go func() {
 			defer close(relayDone)
 			for block := range relay {
-				if err := s.Engine.OutputIntercom(generation, block.monitorID, block.pcm); err != nil && !errors.Is(err, context.Canceled) {
+				if err := s.Engine.OutputIntercom(generation, block.monitorID, block.rate, block.pcm); err != nil && !errors.Is(err, context.Canceled) {
 					_ = l.Close()
 					return
 				}
@@ -328,6 +335,8 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 			<-relayDone
 		}()
 	}
+	outputRate := audio.SampleRate
+	outputRateLocked := false
 	for {
 		kind, data, err := readFrame(conn)
 		if err != nil {
@@ -335,6 +344,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		}
 		switch kind {
 		case 0x10:
+			outputRateLocked = true
 			if len(data) == 0 || len(data)%2 != 0 || len(data) > 4096 {
 				return errors.New("incubator: malformed PCM16")
 			}
@@ -345,13 +355,14 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 			if relayID != 0 {
 				// Live relay drops excess PCM rather than blocking peer off/EOF.
 				select {
-				case relay <- relayBlock{relayID, pcm}:
+				case relay <- relayBlock{relayID, outputRate, pcm}:
 				default:
 				}
 			} else {
-				err = s.Engine.Output(generation, pcm)
+				err = s.Engine.OutputAtRate(generation, outputRate, pcm)
 			}
 		case 0x11:
+			outputRateLocked = true
 			if relayID == 0 { // Relay terminator follows monitor-off, never drains the relay.
 				err = s.Engine.EndOutput(generation)
 			}
@@ -465,11 +476,22 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 					err = nil // Report negotiated denial without interrupting a turn.
 				}
 			}
+		case 0x15:
+			if playback48k && !outputRateLocked {
+				outputRateLocked = true // CONFIG is sent at most once per connection.
+				var config struct {
+					Rate int `json:"output_sample_rate"`
+				}
+				if json.Unmarshal(data, &config) == nil && (config.Rate == audio.SampleRate || config.Rate == 48000) {
+					outputRate = config.Rate
+				} else {
+					log.Print("incubator: refused invalid or unadvertised output sample rate")
+				}
+			}
 		case 0x20, 0x21, 0x22, 0x23:
 			if models != nil {
 				err = models.handle(kind, data, send)
 			}
-			// Unknown optional types are ignored as protocol 2 requires.
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return err

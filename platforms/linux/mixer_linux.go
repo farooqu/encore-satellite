@@ -50,7 +50,7 @@ type mixFrame struct {
 	epoch  uint64
 }
 
-// Mixer owns the one speaker clock. Voice is PCM16/16k mono; music is negotiated
+// Mixer owns the one speaker clock. Voice is PCM16 mono at 16 or 48 kHz; music is
 // PCM16/48k stereo. DMA drops are discontinuities: uncertain hardware frames
 // are never replayed or reported consumed, and affected music must resynchronize.
 type Mixer struct {
@@ -74,6 +74,7 @@ type Mixer struct {
 	generation          uint64
 	voiceCancel         context.CancelCauseFunc
 	resample            interpolator
+	resampled           bool
 	tail                bool
 	epoch               uint64
 	played              func(uint32, int64)
@@ -191,6 +192,14 @@ func (m *Mixer) voiceOp(ctx context.Context, op func(uint64) error) error {
 }
 
 func (m *Mixer) Write(ctx context.Context, samples []int16) error {
+	return m.writeVoice(ctx, samples, false)
+}
+
+func (m *Mixer) Write48k(ctx context.Context, samples []int16) error {
+	return m.writeVoice(ctx, samples, true)
+}
+
+func (m *Mixer) writeVoice(ctx context.Context, samples []int16, native48k bool) error {
 	if len(samples) == 0 || len(samples) > 2048 {
 		return errors.New("linux: invalid voice block")
 	}
@@ -200,11 +209,22 @@ func (m *Mixer) Write(ctx context.Context, samples []int16) error {
 			// queued. A maximum wire block must not wait for the queue to empty
 			// and leave fill padding its last partial block with silence.
 			n := min(len(samples), voiceChunk)
+			if native48k {
+				n = min(len(samples), voiceChunk*3)
+			}
 			// Serial owns the FIR snapshot while the hardware clock keeps
 			// running; Flush/recovery fence each bounded chunk's commit.
 			r := m.resample
 			m.mu.Unlock()
-			converted := r.append(make([]float64, 0, n*3), samples[:n])
+			var converted []float64
+			if native48k {
+				converted = make([]float64, n)
+				for i, sample := range samples[:n] {
+					converted[i] = float64(sample)
+				}
+			} else {
+				converted = r.append(make([]float64, 0, n*3), samples[:n])
+			}
 			m.mu.Lock()
 			if len(m.voice)+len(converted) > voiceCapacity {
 				m.notifyOwner()
@@ -213,6 +233,7 @@ func (m *Mixer) Write(ctx context.Context, samples []int16) error {
 				return err
 			}
 			m.resample = r
+			m.resampled = !native48k
 			m.voice = append(m.voice, converted...)
 			m.voicePending += len(converted)
 			m.tail = false
@@ -223,16 +244,18 @@ func (m *Mixer) Write(ctx context.Context, samples []int16) error {
 	})
 }
 
-// Drain waits for this voice's last filtered sample to pass the DMA pointer. A
+// Drain waits for this voice's last sample to pass the DMA pointer. A
 // continuously playing music stream neither delays nor prematurely ends it.
 func (m *Mixer) Drain(ctx context.Context) error {
 	return m.voiceOp(ctx, func(g uint64) error {
 		if !m.tail {
-			if err := m.wait(ctx, g, func() bool { return len(m.voice)+63 <= voiceCapacity }); err != nil {
-				return err
+			if m.resampled {
+				if err := m.wait(ctx, g, func() bool { return len(m.voice)+63 <= voiceCapacity }); err != nil {
+					return err
+				}
+				m.voice = m.resample.append(m.voice, make([]int16, 21))
+				m.voicePending += 63
 			}
-			m.voice = m.resample.append(m.voice, make([]int16, 21))
-			m.voicePending += 63
 			m.tail = true
 			m.notifyOwner()
 		}
@@ -242,6 +265,7 @@ func (m *Mixer) Drain(ctx context.Context) error {
 		m.voiceCancel = nil
 		m.voiceStarted = false
 		m.resample.reset()
+		m.resampled = false
 		return nil
 	})
 }
@@ -254,6 +278,7 @@ func (m *Mixer) Flush() {
 	m.invalidateVoice(audio.ErrPlaybackInterrupted)
 	m.voice = m.voice[:0]
 	m.resample.reset()
+	m.resampled = false
 	m.tail = false
 	m.requestPurge(purgeVoice)
 }
@@ -289,6 +314,7 @@ func (m *Mixer) StopMusic() {
 	m.stopped = true
 	m.requestPurge(purgeMusic)
 }
+
 // PlayMusic reports whether it released the local Stop latch. It never
 // changes remote playback or overrides hardware privacy.
 func (m *Mixer) PlayMusic() bool {
@@ -446,6 +472,7 @@ func (m *Mixer) rebuild(voice, music bool) {
 			m.invalidateVoice(audio.ErrPlaybackInterrupted)
 			m.voice = m.voice[:0]
 			m.resample.reset()
+			m.resampled = false
 			m.tail = false
 			voice = true
 			break
@@ -499,6 +526,7 @@ func (m *Mixer) recover(err error) {
 	m.voicePending, m.tail = 0, false
 	m.voiceStarted = false
 	m.resample.reset()
+	m.resampled = false
 	m.invalidateMusic()
 	m.signal()
 	m.mu.Unlock()
