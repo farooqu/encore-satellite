@@ -307,6 +307,7 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 	start(func() error {
 		t := time.NewTicker(50 * time.Millisecond)
 		defer t.Stop()
+		connected := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -315,6 +316,10 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 				now := time.Now()
 				reading := meter.snapshot(now)
 				state := voice.Snapshot(reading.ready)
+				if state.Connected != connected {
+					connected = state.Connected
+					log.Printf("encore flight: app_connected=%t", connected)
+				}
 				if cue := completeCue.Load(); cue != nil && now.Sub(cue.at) < setupFlash {
 					muted := state.Muted || mutedNow()
 					if mode := ringMode(state); muted || mode == "idle" || mode == "unavailable" || mode == "queued" || mode == "output" && state.Output.Owner == "announcement" {

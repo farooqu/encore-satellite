@@ -415,6 +415,69 @@ fault. Neither host test triggers a firmware dump or tests an assert on
 hardware. A period without asserts is not evidence of recovery or prevention.
 The private starter's retained Image/DTB policy is unchanged.
 
+### Persistent flight recorder
+
+Native builds retain an allowlisted timeline in
+`/data/encore/diagnostics/flight/`. This requires the installed runtime's
+persistent `/data`, not the recovery probe's RAM-only `/data`. Collect the
+whole directory after reconnecting USB: `current` is the retrieval boot,
+`previous` is the last nonempty boot, and `history/` holds two older nonempty
+boots in numeric generation order (not wall-clock order). Normal service and
+system logs remain alongside it with their existing two-boot retention.
+
+Each flight boot contains `boot-id`, `identity`, and up to two 64-KiB timeline
+segments (`log.1` then `log`). `identity` records the kernel release and hashes
+of the installed build manifest, Wi-Fi firmware and WMT configuration, or
+explicitly says an input was unavailable. Every queued record includes UTC,
+boot-relative uptime, a producer PID/sequence pair and the kernel clock's
+synchronization status. Kernel-derived events also retain the original kmsg
+sequence and timestamp: the UTC prefix is collection time, not event time.
+Clock synchronization is the kernel's report, not an accuracy guarantee.
+
+The timeline includes association/disconnection and numeric reasons, emitted
+WPA key-negotiation/rekey outcomes, DHCP lease durations, renewal requests,
+hook entry and lease loss, app connection transitions, service exits, radio
+recovery milestones and kernel-fault markers. DHCP hooks report invocation,
+not successful interface configuration. Once a minute a separate observer
+checks association, an IPv4 gateway reply and DHCP process presence, including
+before any failure. An unanswered ping is unconfirmed reachability, not proof
+of disconnection; a present process is not proof of a valid lease. These probes
+do not change association, DHCP ownership or radio-reset policy. Only events
+actually emitted by the current supplicant/firmware can be retained.
+
+The first network incident and first radio/kernel incident in each boot freeze
+the preceding timeline in `incident-network` and `incident-radio` (up to
+128 KiB each). Later noise cannot replace these snapshots; later incidents
+remain in the rotating timeline. Four flight boots occupy at most 1.5 MiB of
+log payload, plus small identity files. With the six existing sources, steady
+log payload is at most 3 MiB. Atomic-write/archive staging temporarily needs
+additional space. Directories are 0700 and files 0600. Flight summaries omit
+addresses, SSIDs, credentials, audio and packet contents; firmware-provided
+assert text is fingerprinted, while the existing radio log retains its bounded
+parsed signature. Existing raw service logs are not newly redacted.
+
+The disk writer coalesces critical events for 100 ms instead of waiting for
+the ordinary five-second batch timer. This is a flush request, not a hard
+deadline: collection, scheduling and storage can delay it. Producers never
+wait on persistence. Queues and retry batches are bounded; loss counters,
+kernel-ring overruns and persistence failures are recorded when writing is
+possible again. Startup records wait in bounded memory for storage readiness.
+Snapshots and boot metadata use file sync, atomic rename and directory sync;
+an older boot is durably archived before eviction. Interrupted archive staging
+is retried without publishing partial copies. Failed writes can leave duplicate
+sequence IDs or an incomplete trailing record; use complete newline-terminated
+records and boot/uptime identity when reconstructing a timeline.
+
+This survives abrupt process termination and is designed for power loss after
+successful filesystem sync, assuming the filesystem/device honors flushes.
+It cannot save an event the kernel never emits, a record still in RAM when the
+kernel freezes, or recover ordinary RAM-backed pstore after unplugging power.
+Host tests cover ungraceful writer death, restart/rotation, interrupted archive
+states, storage retry, overflow and redaction. They are not an eMMC power-cut
+qualification. On an authorized physical test, generate a harmless marked
+incident, cut power without orderly shutdown, then retrieve it over USB and
+verify the pre-failure context, boot identity and retention across later boots.
+
 ## Contracts implemented
 
 - Microphone capture requires this kernel's standalone privacy node to report

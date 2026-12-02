@@ -13,13 +13,32 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// Six sources, two segments per source, two boots: at most 1.5 MiB of logs.
+// Ordinary sources keep two boots; flight also archives two older boots and
+// freezes the first network/radio incident in each boot. See flight_linux.go.
 const bootLogSegment = 64 << 10
+
+type bootRecord struct {
+	text     string
+	critical bool
+}
+
+type bootLogQueue struct {
+	records  chan bootRecord
+	dropped  atomic.Uint64
+	identity string
+}
+
+func newBootLogQueue() *bootLogQueue {
+	return &bootLogQueue{records: make(chan bootRecord, 60)}
+}
+
+var bootLogSequence atomic.Uint64
 
 func captureBootLog(ctx context.Context, source string) {
 	switch source {
@@ -31,8 +50,11 @@ func captureBootLog(ctx context.Context, source string) {
 	if err != nil || len(bytes.TrimSpace(boot)) != 36 {
 		return // The shell drains service output if capture cannot start.
 	}
-	startWriter := func(name string) (chan string, func()) {
-		records := make(chan string, 60) // At most one segment of bounded records per batch.
+	startWriter := func(name string) (*bootLogQueue, func()) {
+		records := newBootLogQueue()
+		if name == "flight" {
+			records.identity = flightIdentity()
+		}
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -41,7 +63,7 @@ func captureBootLog(ctx context.Context, source string) {
 				return err == nil
 			})
 		}()
-		return records, func() { close(records); <-done }
+		return records, func() { close(records.records); <-done }
 	}
 	records, finish := startWriter(source)
 	defer finish()
@@ -50,28 +72,69 @@ func captureBootLog(ctx context.Context, source string) {
 		// in their own bounded history so that noise cannot evict them.
 		radio, finishRadio := startWriter("radio")
 		defer finishRadio()
-		readSystemLog(ctx, records, radio)
+		flight, finishFlight := startWriter("flight")
+		defer finishFlight()
+		probeCtx, stopProbe := context.WithCancel(ctx)
+		probeDone := make(chan struct{})
+		go func() {
+			defer close(probeDone)
+			observeFlightHealth(probeCtx, flight)
+		}()
+		defer func() { stopProbe(); <-probeDone }()
+		readSystemLog(ctx, records, radio, flight)
 	} else {
-		readServiceLog(os.Stdin, os.Stdout, records)
+		// Only allowlisted summaries enter the flight timeline. Raw service
+		// output stays in its existing log, never in the incident snapshots.
+		fd, err := unix.Open("/dev/kmsg", unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err == nil {
+			defer unix.Close(fd)
+		}
+		readServiceLog(os.Stdin, os.Stdout, records, func(line string) {
+			if event := flightServiceEvent(source, line); event != "" {
+				if fd < 0 {
+					queueBootLog(records, "recorder event_publish_failed")
+				} else if _, err := unix.Write(fd, []byte("<6>encore flight: "+event)); err != nil {
+					queueBootLog(records, "recorder event_publish_failed")
+				}
+			}
+		})
 	}
 }
 
-func queueBootLog(records chan string, line string) {
-	record := time.Now().UTC().Format(time.RFC3339) + " " + line + "\n"
+func bootLogText(line string) string {
+	var now unix.Timespec
+	_ = unix.ClockGettime(unix.CLOCK_BOOTTIME, &now)
+	text := fmt.Sprintf("%s uptime_us=%d seq=%d:%d clock=%s %s",
+		time.Now().UTC().Format(time.RFC3339Nano), now.Nano()/1000,
+		os.Getpid(), bootLogSequence.Add(1), flightClockState(), line)
+	if len(text) > 1023 {
+		text = text[:1011] + " [truncated]"
+	}
+	return text + "\n"
+}
+
+func queueBootLog(q *bootLogQueue, line string) {
+	record := bootRecord{text: bootLogText(line), critical: criticalBootEvent(line)}
 	select {
-	case records <- record:
+	case q.records <- record:
 		return
 	default:
 	}
 	// A stuck disk must not slow the pipe drainer. Keep the newest evidence.
 	select {
-	case <-records:
+	case <-q.records:
+		q.dropped.Add(1)
 	default:
 	}
-	records <- record // One producer; the disk worker only removes records.
+	// Flight has both the kernel reader and a health observer as producers.
+	select {
+	case q.records <- record:
+	default:
+		q.dropped.Add(1)
+	}
 }
 
-func readServiceLog(in io.Reader, live io.Writer, records chan string) {
+func readServiceLog(in io.Reader, live io.Writer, records *bootLogQueue, report func(string)) {
 	r := bufio.NewReaderSize(in, 1024)
 	remaining, continued := 128<<10, false
 	for {
@@ -86,6 +149,9 @@ func readServiceLog(in io.Reader, live io.Writer, records chan string) {
 				text += " [truncated]"
 			}
 			queueBootLog(records, text)
+			if report != nil {
+				report(text)
+			}
 		}
 		continued = err == bufio.ErrBufferFull
 		if err != nil && !continued {
@@ -94,37 +160,75 @@ func readServiceLog(in io.Reader, live io.Writer, records chan string) {
 	}
 }
 
-func keepBootLog(records <-chan string, dir string, boot []byte, interval time.Duration, ready func() bool) {
+func keepBootLog(q *bootLogQueue, dir string, boot []byte, interval time.Duration, ready func() bool) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	urgent := time.NewTimer(time.Hour)
+	urgent.Stop()
+	defer urgent.Stop()
+	var urgentC <-chan time.Time
 	initialized := false
-	var batch strings.Builder
-	for range t.C {
-		batch.Reset()
-		closed := false
-	read:
-		for range cap(records) {
-			select {
-			case record, ok := <-records:
-				if !ok {
-					closed = true
-					break read
+	var pending []string
+	var dropped, failures uint64
+	flush := func() {
+		if !ready() {
+			return // Keep bounded startup evidence until storage is ready.
+		}
+		if !initialized {
+			if err := beginBootLog(dir, boot); err != nil {
+				failures++
+				return
+			}
+			if q.identity != "" {
+				if err := writeBootFile(filepath.Join(dir, "current"), "identity", []byte(q.identity)); err != nil {
+					failures++
+					return
 				}
-				batch.WriteString(record)
-			default:
-				break read
 			}
+			initialized = true
 		}
-		if ready() {
-			if !initialized {
-				initialized = beginBootLog(dir, boot) == nil
-			}
-			if initialized && batch.Len() != 0 {
-				_ = appendBootLog(filepath.Join(dir, "current"), batch.String())
-			}
+		dropped += q.dropped.Swap(0)
+		batch := strings.Join(pending, "")
+		if dropped != 0 || failures != 0 {
+			batch += bootLogText(fmt.Sprintf("recorder loss dropped=%d persistence_failures=%d", dropped, failures))
 		}
-		if closed {
+		if batch == "" {
 			return
+		}
+		current := filepath.Join(dir, "current")
+		if err := appendBootLog(current, batch); err != nil {
+			failures++ // Retry; a failed fsync can produce duplicate sequence IDs.
+			return
+		}
+		if filepath.Base(dir) == "flight" {
+			if err := freezeFlightIncident(current, batch); err != nil {
+				failures++
+				return
+			}
+		}
+		pending, dropped, failures = nil, 0, 0
+	}
+	for {
+		select {
+		case record, ok := <-q.records:
+			if !ok {
+				flush()
+				return
+			}
+			if len(pending) == cap(q.records) {
+				pending = pending[1:]
+				dropped++
+			}
+			pending = append(pending, record.text)
+			if record.critical && urgentC == nil {
+				urgent.Reset(100 * time.Millisecond) // Coalesce bursts, never fsync in the producer.
+				urgentC = urgent.C
+			}
+		case <-urgentC:
+			urgentC = nil
+			flush()
+		case <-t.C:
+			flush()
 		}
 	}
 }
@@ -134,17 +238,28 @@ func beginBootLog(dir string, boot []byte) error {
 	previous := filepath.Join(dir, "previous")
 	id := filepath.Join(current, "boot-id")
 	if old, err := os.ReadFile(id); err == nil && bytes.Equal(old, boot) {
-		return nil
+		if err := writeBootFile(current, "boot-id", boot); err != nil {
+			return err
+		}
+		return syncBootHierarchy(current)
 	}
 	if _, err := os.Lstat(current); err == nil {
 		// Don't evict useful evidence for an interrupted, empty initialization.
 		_, active := os.Stat(filepath.Join(current, "log"))
 		_, rotated := os.Stat(filepath.Join(current, "log.1"))
 		if active == nil || rotated == nil {
+			if filepath.Base(dir) == "flight" {
+				if err := archiveFlightBoot(dir); err != nil {
+					return err
+				}
+			}
 			if err = os.RemoveAll(previous); err != nil {
 				return err
 			}
 			if err = os.Rename(current, previous); err != nil {
+				return err
+			}
+			if err = syncBootDir(dir); err != nil {
 				return err
 			}
 		} else if err = os.RemoveAll(current); err != nil {
@@ -156,15 +271,20 @@ func beginBootLog(dir string, boot []byte) error {
 	if err := os.MkdirAll(current, 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(id, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := writeBootFile(current, "boot-id", boot); err != nil {
 		return err
 	}
-	defer f.Close()
-	if _, err := f.Write(boot); err != nil {
-		return err
+	return syncBootHierarchy(current)
+}
+
+func syncBootHierarchy(current string) error {
+	dir := filepath.Dir(current)
+	for _, path := range []string{current, dir, filepath.Dir(dir), filepath.Dir(filepath.Dir(dir))} {
+		if err := syncBootDir(path); err != nil {
+			return err
+		}
 	}
-	return f.Sync()
+	return nil
 }
 
 func appendBootLog(dir, batch string) error {
@@ -178,7 +298,6 @@ func appendBootLog(dir, batch string) error {
 		if err := os.Rename(path, path+".1"); err != nil {
 			return err
 		}
-		newFile = true
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
@@ -188,9 +307,11 @@ func appendBootLog(dir, batch string) error {
 	if _, err = f.WriteString(batch); err != nil {
 		return err
 	}
-	if err := f.Sync(); err != nil || !newFile {
+	if err := f.Sync(); err != nil {
 		return err
 	}
+	// A previous attempt may have created the file but failed directory sync.
+	// Retry that sync even when this append found an existing file.
 	for _, name := range []string{dir, filepath.Dir(dir)} {
 		d, err := os.Open(name)
 		if err != nil {
@@ -262,10 +383,12 @@ func radioWiFiObservation(ctx context.Context) string {
 	return "wifi_associated_gateway_reachable"
 }
 
-func readSystemLog(ctx context.Context, records, radio chan string) {
+func readSystemLog(ctx context.Context, records, radio, flight *bootLogQueue) {
 	fd, err := unix.Open("/dev/kmsg", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err == nil {
 		defer unix.Close(fd)
+	} else {
+		queueBootLog(flight, "recorder kernel_log_unavailable")
 	}
 	var buf [8192]byte
 	seen := make(map[string]string)
@@ -278,6 +401,7 @@ func readSystemLog(ctx context.Context, records, radio chan string) {
 			for range 256 {
 				n, err := unix.Read(fd, buf[:])
 				if err == unix.EPIPE { // Kernel ring wrapped; continue from the oldest surviving message.
+					queueBootLog(flight, "recorder kernel_ring_overrun")
 					continue
 				}
 				if err != nil || n == 0 {
@@ -285,6 +409,9 @@ func readSystemLog(ctx context.Context, records, radio chan string) {
 				}
 				line, _, _ := bytes.Cut(buf[:n], []byte{'\n'})
 				_, message, _ := bytes.Cut(line, []byte{';'})
+				if event := flightKernelEvent(line); event != "" {
+					queueBootLog(flight, event)
+				}
 				if bytes.HasPrefix(line, []byte("6,")) && bytes.HasPrefix(message, []byte("encore radio: ")) {
 					queueBootLog(radio, "kernel "+string(line[:min(len(line), 1000)]))
 					switch string(message) {
@@ -326,6 +453,7 @@ func readSystemLog(ctx context.Context, records, radio chan string) {
 					if message != seen[service] {
 						seen[service] = message
 						queueBootLog(records, message)
+						queueBootLog(flight, message)
 					}
 				}
 			}
