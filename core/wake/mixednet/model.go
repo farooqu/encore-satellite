@@ -273,13 +273,27 @@ func (m *model) invoke(features []int8) uint8 {
 		case copyOp:
 			copy(out, src[:o.nc])
 		case dense, depthwise:
+			row := o.nt * o.nc
 			for c := 0; c < o.channels; c++ {
 				acc := o.bias[c]
 				if o.kind == dense {
-					row := o.nt * o.nc
-					for j, w := range o.weights[c*row : (c+1)*row] {
-						acc += int32(w) * (int32(src[j]) + o.inOffset)
+					weights := o.weights[c*row:][:row]
+					inputs := src[:row]
+					// Independent accumulators shorten the dependency chain;
+					// int32 sums wrap identically before requantization.
+					var a, b, d int32
+					j := 0
+					for ; j+3 < row; j += 4 {
+						x, w := inputs[j:j+4], weights[j:j+4]
+						acc += int32(w[0]) * (int32(x[0]) + o.inOffset)
+						a += int32(w[1]) * (int32(x[1]) + o.inOffset)
+						b += int32(w[2]) * (int32(x[2]) + o.inOffset)
+						d += int32(w[3]) * (int32(x[3]) + o.inOffset)
 					}
+					for ; j < row; j++ {
+						acc += int32(weights[j]) * (int32(inputs[j]) + o.inOffset)
+					}
+					acc += a + b + d
 				} else {
 					for k := 0; k < o.nt; k++ {
 						acc += int32(o.weights[k*o.nc+c]) * (int32(src[k*o.stride+c]) + o.inOffset)

@@ -96,7 +96,7 @@ func TestAllOperations(t *testing.T) {
 		{kind: copyOp, src: 1, dst: 2, nt: 1, nc: 2, stride: 2},
 		{kind: depthwise, src: 0, dst: 3, nt: 3, nc: 2, stride: 2, channels: 2, actMin: -128, actMax: 127, weights: []int8{1, 2, 3, 4, 5, 6}, bias: []int32{0, 1}, mult: []int32{1 << 30, 1 << 30}, shift: []int32{0, -1}},
 		{kind: ringPush, src: 2, dst: 4, nt: 1, nc: 2, stride: 2},
-		{kind: dense, src: 3, dst: 5, nt: 1, nc: 2, stride: 2, channels: 1, actMin: -128, actMax: 127, weights: []int8{1, -1}, bias: []int32{3}, mult: []int32{1 << 30}, shift: []int32{1}},
+		{kind: dense, src: 0, dst: 5, nt: 3, nc: 2, stride: 2, channels: 1, inOffset: 2, actMin: -128, actMax: 127, weights: []int8{1, -2, 3, 1, -1, 2}, bias: []int32{3}, mult: []int32{1 << 30}, shift: []int32{1}},
 	}
 	m, err := parse(encodeModel(bs, ops, []byte{0, 4}, 1, 5))
 	if err != nil {
@@ -104,11 +104,12 @@ func TestAllOperations(t *testing.T) {
 	}
 	features := make([]int8, 40)
 	features[0], features[1] = 12, -6
-	// Depthwise: [20,-95] -> [10,-24]; dense: 10-(-24)+3 = 37.
-	if got := m.invoke(features); got != 165 {
-		t.Fatalf("probability = %d, want 165", got)
+	// Dense reads before the ring shift; the six offset inputs give
+	// -8+16-24-8-14-8+3 = -43.
+	if got := m.invoke(features); got != 85 {
+		t.Fatalf("probability = %d, want 85", got)
 	}
-	wants := map[int][]int8{0: {-10, -10, 12, -6, 12, -6}, 1: {8, -6}, 2: {8, -6}, 3: {10, -24}, 4: {8, -6, 8, -6}, 5: {37}}
+	wants := map[int][]int8{0: {-10, -10, 12, -6, 12, -6}, 1: {8, -6}, 2: {8, -6}, 3: {10, -24}, 4: {8, -6, 8, -6}, 5: {-43}}
 	for i, want := range wants {
 		if !reflect.DeepEqual(m.buffers[i].values, want) {
 			t.Errorf("buffer %d = %v, want %v", i, m.buffers[i].values, want)
