@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+#include <dt-bindings/clock/mt8163-clk.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include "mt8163-pinfunc.h"
+
+// MT8163 register/clock bindings from LibreEcho 6.1; board wiring from the
+// Rook vendor EVT/HVT trees. Deliberately omit unported board peripherals.
+/ {
+	model = "MT8163";
+	compatible = "mediatek,mt8163";
+	version = ROOK_REVISION;
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&sysirq>;
+
+	chosen { stdout-path = "serial0:921600n8"; };
+	aliases { serial0 = &uart0; };
+
+	// Retain the exact node path LK updates, not its duplicate fallback node.
+	memory {
+		device_type = "memory";
+		// Vendor fallback; the bootloader supplies the installed RAM banks.
+		reg = <0 0x40000000 0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		atf@43000000 {
+			reg = <0 0x43000000 0 0x30000>;
+			no-map;
+		};
+		vendor-logs@44400000 {
+			reg = <0 0x44400000 0 0x100000>;
+			no-map;
+		};
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0>;
+		};
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 14 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
+		clock-frequency = <13000000>;
+	};
+
+	clk26m: clock-26m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "clk26m";
+		clock-frequency = <26000000>;
+	};
+	clock-32k {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "clk32k";
+		clock-frequency = <32000>;
+	};
+
+	keys {
+		compatible = "gpio-keys";
+		volume-up {
+			label = "Volume Up";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&pio ROOK_VOLUME_UP GPIO_ACTIVE_LOW>;
+			debounce-interval = <20>;
+		};
+		volume-down {
+			label = "Volume Down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			gpios = <&pio ROOK_VOLUME_DOWN GPIO_ACTIVE_LOW>;
+			debounce-interval = <20>;
+		};
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		topckgen: clock-controller@10000000 {
+			compatible = "mediatek,mt8163-topckgen";
+			reg = <0 0x10000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+		infracfg: clock-controller@10001000 {
+			compatible = "mediatek,mt8163-infracfg", "syscon";
+			reg = <0 0x10001000 0 0x1000>;
+			#clock-cells = <1>;
+			#reset-cells = <1>;
+		};
+		pctl: syscon@10005000 {
+			compatible = "mediatek,mt8163-pctl-a-syscfg", "syscon";
+			reg = <0 0x10005000 0 0x1000>;
+		};
+		power-controller@10006000 {
+			compatible = "mediatek,mt8163-scpsys", "syscon";
+			reg = <0 0x10006000 0 0x1000>;
+			#power-domain-cells = <1>;
+			infracfg = <&infracfg>;
+			clocks = <&topckgen CLK_TOP_MFG_SEL>, <&topckgen CLK_TOP_MM_SEL>;
+			clock-names = "mfg", "mm";
+		};
+		pio: pinctrl@1000b000 {
+			compatible = "mediatek,mt8163-pinctrl";
+			reg = <0 0x1000b000 0 0x1000>;
+			mediatek,pctl-regmap = <&pctl>;
+			pins-are-numbered;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
+			interrupts = <GIC_SPI 153 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 154 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 155 IRQ_TYPE_LEVEL_HIGH>;
+
+			uart0_pins: uart0-pins {
+				pins {
+					pinmux = <MT8163_PIN_79_URXD0__FUNC_URXD0>,
+						 <MT8163_PIN_80_UTXD0__FUNC_UTXD0>;
+				};
+			};
+		};
+		apmixedsys: clock-controller@1000c000 {
+			compatible = "mediatek,mt8163-apmixedsys";
+			reg = <0 0x1000c000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+		pmic-wrapper@1000d000 {
+			compatible = "mediatek,mt8163-pwrap";
+			reg = <0 0x1000d000 0 0x1000>;
+			reg-names = "pwrap";
+			interrupts = <GIC_SPI 161 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&topckgen CLK_TOP_PMICSPI_SEL>, <&infracfg CLK_INFRA_PMIC_AP>;
+			clock-names = "spi", "wrap";
+
+			pmic {
+				compatible = "mediatek,mt6323";
+				interrupt-parent = <&pio>;
+				interrupts = <24 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-controller;
+				#interrupt-cells = <2>;
+				#address-cells = <0>;
+				regulators {
+					compatible = "mediatek,mt6323-regulator";
+
+					vusb: ldo_vusb {
+						regulator-name = "vusb";
+						regulator-min-microvolt = <3300000>;
+						regulator-max-microvolt = <3300000>;
+						regulator-boot-on;
+					};
+				};
+			};
+		};
+		sysirq: interrupt-controller@10200620 {
+			compatible = "mediatek,mt8163-sysirq", "mediatek,mt6577-sysirq";
+			reg = <0 0x10200620 0 0x20>;
+			interrupt-controller;
+			interrupt-parent = <&gic>;
+			#interrupt-cells = <3>;
+			#address-cells = <0>;
+		};
+		gic: interrupt-controller@10221000 {
+			compatible = "arm,gic-400";
+			reg = <0 0x10221000 0 0x1000>, <0 0x10222000 0 0x1000>,
+			      <0 0x10224000 0 0x2000>, <0 0x10226000 0 0x2000>;
+			interrupt-controller;
+			interrupt-parent = <&gic>;
+			#interrupt-cells = <3>;
+			#address-cells = <0>;
+			interrupts = <GIC_PPI 9 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_HIGH)>;
+		};
+		uart0: serial@11002000 {
+			compatible = "mediatek,mt8163-uart", "mediatek,mt6577-uart";
+			reg = <0 0x11002000 0 0x1000>;
+			interrupts = <GIC_SPI 91 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_INFRA_UART0>, <&infracfg CLK_INFRA_AP_DMA>;
+			clock-names = "baud", "bus";
+			pinctrl-names = "default";
+			pinctrl-0 = <&uart0_pins>;
+		};
+		usb@11200000 {
+			compatible = "mediatek,mt8163-usb20", "mediatek,mtk-musb";
+			reg = <0 0x11200000 0 0x10000>, <0 0x11210000 0 0x10000>;
+			interrupts = <GIC_SPI 72 IRQ_TYPE_LEVEL_LOW>;
+			interrupt-names = "mc";
+			clocks = <&apmixedsys CLK_APMIXED_UNIVPLL>, <&infracfg CLK_INFRA_USB_MCU>,
+				 <&infracfg CLK_INFRA_USB>, <&infracfg CLK_INFRA_ICUSB>;
+			clock-names = "usbpll", "usbmcu", "usb", "icusb";
+			vusb-supply = <&vusb>;
+			// No ID pin role switch or VBUS source in this first image.
+			dr_mode = "peripheral";
+		};
+	};
+};

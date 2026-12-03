@@ -1,0 +1,13 @@
+diff --git a/drivers/usb/musb/mediatek.c b/drivers/usb/musb/mediatek.c
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -907,6 +907,9 @@ static int mtk_musb_set_mode(struct musb *musb, u8 mode)
+ 	}
+ 
+ 	if (musb->port_mode != MUSB_OTG) {
++		/* The core asks for the configured fixed mode during probe. */
++		if (mode == musb->port_mode)
++			return 0;
+ 		dev_err(glue->dev, "Does not support changing modes\n");
+ 		return -EINVAL;
+ 	}
