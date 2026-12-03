@@ -18,13 +18,16 @@ import (
 )
 
 // The timeline is deliberately an allowlist, not verbose WPA/packet logging.
-var flightEventPattern = regexp.MustCompile(`^(wifi_(associated|disconnected|key_negotiated|rekey_failed|auth_rejected|association_rejected)( reason=[0-9]{1,5})?( local=[01])?|dhcp_(bound|renew|deconfig|nak|leasefail|lease_lost|renew_requested|lease_acquired|bind_failed)( lease_s=[0-9]{1,10})?|app_connected=(true|false))$`)
+var flightEventPattern = regexp.MustCompile(`^(wifi_(associated|disconnected|key_negotiated|rekey_failed|auth_rejected|association_rejected)( reason=[0-9]{1,5})?( local=[01])?|wifi_rebind_failed|dhcp_(bound|renew|deconfig|nak|leasefail|lease_lost|renew_requested|lease_acquired|bind_failed)( lease_s=[0-9]{1,10})?|app_connected=(true|false))$`)
 var flightReasonPattern = regexp.MustCompile(`(?:^| )reason=([0-9]{1,5})(?: |$)`)
 var flightLeasePattern = regexp.MustCompile(`(?:lease time |lease_s=)([0-9]{1,10})(?: |$)`)
 
 func flightServiceEvent(source, line string) string {
 	switch source {
 	case "wifi":
+		if strings.TrimPrefix(line, "wlan0: ") == "Failed to initialize the driver after interface was added" {
+			return "wifi_rebind_failed"
+		}
 		for _, event := range []struct{ marker, name string }{
 			{"CTRL-EVENT-DISCONNECTED", "wifi_disconnected"},
 			{"CTRL-EVENT-CONNECTED", "wifi_associated"},
@@ -118,13 +121,14 @@ func flightKernelEvent(line []byte) string {
 	return "kmsg_seq=" + fields[1] + " kmsg_us=" + fields[2] + " " + event
 }
 
-var radioFlightPattern = regexp.MustCompile(`^(firmware_dump_start|reset_start|reset_disabled|reset_result=-?[0-9]+|paged_(dump|trace)_result=-?[0-9]+|diagnostics_skipped queue_pressure|host_assert_state (unavailable|enabled=0|enabled=[0-9]+ driver=[0-9]+ reason=[0-9]+))$`)
+var radioFlightPattern = regexp.MustCompile(`^(firmware_dump_start|reset_start|reset_disabled|reset_result=-?[0-9]+|paged_(dump|trace)_result=-?[0-9]+|diagnostics_skipped queue_pressure|host_assert_state (unavailable|enabled=0|enabled=[0-9]+ driver=[0-9]+ reason=[0-9]+)|` +
+	`wlan_reset_begin ifindex=[0-9]+|wlan_reset_end success=[01] queued=[01]|wlan_restart powered=[01]|wlan_func_on success=[01]|wlan_probe_start|wlan_probe_blocked stp_not_ready|wlan_probe_result=-?[0-9]+)$`)
 
 func flightIncident(text string) string {
 	if strings.Contains(text, "firmware_dump_start") || strings.Contains(text, "kernel_fault") {
 		return "radio"
 	}
-	for _, marker := range []string{"wifi_disconnected", "dhcp_bind_failed", "dhcp_leasefail", "dhcp_lease_lost", "dhcp_nak", "dhcp exited", "wifi exited", "app_connected=false", "network_health_lost"} {
+	for _, marker := range []string{"wifi_disconnected", "wifi_rebind_failed", "dhcp_bind_failed", "dhcp_leasefail", "dhcp_lease_lost", "dhcp_nak", "dhcp exited", "wifi exited", "app_connected=false", "network_health_lost"} {
 		if strings.Contains(text, marker) {
 			return "network"
 		}
@@ -177,7 +181,7 @@ func observeFlightHealth(ctx context.Context, q *bootLogQueue) {
 	defer t.Stop()
 	last := ""
 	for {
-		observation := radioWiFiObservation(ctx)
+		observation, _ := radioWiFiObservation(ctx)
 		if last == "wifi_associated_gateway_reachable" && observation != last {
 			queueBootLog(q, "network_health_lost result="+observation)
 		}

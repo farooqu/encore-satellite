@@ -375,7 +375,8 @@ old `-btm1` or fixed `-btm2` kernel source without changing reset policy. A
 RAM-only userspace logger on an already running build cannot add missing
 kernel breadcrumbs. New `-btm2-diag2` builds log `encore radio:` dump start,
 dump/trace return values or skip reason, and the WMT reset start and return
-value (0 success, 1 failed, 2 already ongoing). The system boot collector
+value (0 success, 1 failed, 2 already ongoing). This result covers the chip
+reset and notification dispatch, not asynchronous WLAN recovery. The system boot collector
 retains those messages with the boot ID in `/data/encore/diagnostics/radio/`,
 separate from the noisy, bounded system log. After a fresh successful reset it
 checks association and tries a single ping to the WLAN IPv4 gateway at most
@@ -401,6 +402,22 @@ Preserve boot IDs, kernel timestamps, and matching AP logs to distinguish
 precursors from consequences before proposing an assert-prevention change.
 Previously assembled `diag1` images do not contain these new breadcrumbs;
 they must be rebuilt with the new diagnostic version before testing them.
+
+`diag3` adds the pre-reset WLAN ifindex, whether the WLAN reset-end callback
+queued work, whether the worker found WLAN previously powered, and the WLAN
+function-on and driver probe outcomes. The radio log and flight timeline retain
+these markers. During the existing one-minute post-reset check, they also log
+whether `wlan0` is missing and, when present, its ifindex and the supplicant's
+allowlisted state. A changed ifindex indicates a recreated interface, not a
+successful supplicant rebind. The flight timeline records `wifi_rebind_failed`
+when the supplicant explicitly reports a driver initialization failure after
+interface add. An existing interface with unavailable or disabled supplicant
+state is evidence to investigate, not proof of a failed rebind. The collector
+does not restart anything or log SSIDs, addresses, or raw status output in
+these markers. To verify on a bench Dot after a radio reset, check the callback,
+probe, ifindex and supplicant sequence against AP association and traffic under
+the same boot ID. Use a rebuilt kernel and matching recorder; old logs cannot
+recover these missing observations.
 
 `make biscuit-check` compiles the production recovery worker with host doubles
 that return ordinary diagnostic errors. The test verifies that reset is still

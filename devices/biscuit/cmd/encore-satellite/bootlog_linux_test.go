@@ -77,8 +77,41 @@ func TestRadioWiFiObservationChecksGatewayNotJustAssociation(t *testing.T) {
 		t.Setenv("STATE", tc.state)
 		t.Setenv("GATEWAY", tc.gateway)
 		t.Setenv("RESPONDS", tc.responds)
-		if got := radioWiFiObservation(context.Background()); got != tc.want {
+		if got, _ := radioWiFiObservation(context.Background()); got != tc.want {
 			t.Errorf("observation for %+v = %q", tc, got)
+		}
+	}
+}
+
+func TestPostResetDistinguishesMissingInterfaceFromSupplicantState(t *testing.T) {
+	dir := t.TempDir()
+	ifindex := filepath.Join(dir, "ifindex")
+	t.Setenv("PATH", dir)
+	t.Setenv("IFINDEX", ifindex)
+	if err := os.WriteFile(filepath.Join(dir, "wpa_cli"), []byte(`#!/bin/sh
+test "$STATE" != unavailable || exit 1
+if test "$STATE" = changed; then printf '14\n' > "$IFINDEX"; fi
+printf 'wpa_state=%s\nssid=private\n' "$STATE"
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ index, state, want string }{
+		{"", "unavailable", "interface_missing"},
+		{"13", "unavailable", "wifi_status_unavailable ifindex=13 wpa_state=unavailable"},
+		{"13", "INTERFACE_DISABLED", "wifi_not_associated ifindex=13 wpa_state=INTERFACE_DISABLED"},
+		{"14", "SCANNING", "wifi_not_associated ifindex=14 wpa_state=SCANNING"},
+		{"13", "changed", "interface_changed"},
+		{"13", "private", "wifi_not_associated ifindex=13 wpa_state=unknown"},
+	} {
+		if tc.index != "" {
+			if err := os.WriteFile(ifindex, []byte(tc.index+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("STATE", tc.state)
+		observation, detail := postResetWiFiObservation(context.Background(), ifindex)
+		if got := observation + detail; got != tc.want {
+			t.Errorf("observation for %+v = %q, want %q", tc, got, tc.want)
 		}
 	}
 }
@@ -163,6 +196,7 @@ func TestFlightTimelineRedactsServiceData(t *testing.T) {
 		{"wifi", "wlan0: CTRL-EVENT-DISCONNECTED bssid=aa:bb:cc:dd:ee:ff reason=4 locally_generated=0", "wifi_disconnected reason=4 local=0"},
 		{"wifi", "wlan0: WPA: Group rekeying completed with aa:bb:cc:dd:ee:ff [GTK=CCMP]", "wifi_key_negotiated"},
 		{"wifi", "wlan0: CTRL-EVENT-CONNECTED - Connection to aa:bb:cc:dd:ee:ff completed [id=0 id_str=private]", "wifi_associated"},
+		{"wifi", "wlan0: Failed to initialize the driver after interface was added", "wifi_rebind_failed"},
 		{"dhcp", "udhcpc: lease of 192.0.2.4 obtained from 192.0.2.1, lease time 43200", "dhcp_lease_acquired lease_s=43200"},
 		{"dhcp", "encore dhcp: event=renew lease_s=12345", "dhcp_renew lease_s=12345"},
 		{"dhcp", "udhcpc: can't bind to interface wlan0: Protocol not available", "dhcp_bind_failed"},
@@ -192,6 +226,7 @@ func TestFlightTimelineRedactsServiceData(t *testing.T) {
 		"14,1,2,-;encore flight: wifi_associated password=secret",
 		"6,1,2,-;encore flight: app_connected=false",
 		"14,1,2,-;encore radio: reset_result=0",
+		"6,1,2,-;encore radio: wlan_reset_begin ifindex=13 private",
 		"14,bad,2,-;encore flight: wifi_associated",
 	} {
 		if got := flightKernelEvent([]byte(line)); got != "" {
@@ -200,6 +235,8 @@ func TestFlightTimelineRedactsServiceData(t *testing.T) {
 	}
 	for input, want := range map[string]string{
 		"6,4,5,-;encore radio: host_assert_state enabled=1 driver=4 reason=37": "kmsg_seq=4 kmsg_us=5 radio host_assert_state enabled=1 driver=4 reason=37",
+		"6,4,5,-;encore radio: wlan_reset_end success=1 queued=0":              "kmsg_seq=4 kmsg_us=5 radio wlan_reset_end success=1 queued=0",
+		"6,4,5,-;encore radio: wlan_probe_result=-5":                           "kmsg_seq=4 kmsg_us=5 radio wlan_probe_result=-5",
 		"6,4,5,-;[CONNSYS]core dump start ..":                                  "kmsg_seq=4 kmsg_us=5 radio firmware_dump_start legacy=1",
 		"0,4,5,-;Internal error: Oops with private register values":            "kmsg_seq=4 kmsg_us=5 kernel_fault",
 	} {

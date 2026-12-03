@@ -126,3 +126,76 @@
 +extern VOID stp_dbg_log_host_assert(VOID);
  extern UINT32 stp_dbg_get_host_trigger_assert(VOID);
  #endif /* end of _STP_DEBUG_H_ */
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/wmt_func.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/wmt_func.c
+@@ -653,10 +653,13 @@
+ 		WMT_INFO_FUNC("ECHO_WMT_STATE: site=wifi_before_probe ready=%d coredump=%d\n",
+ 			      mtk_wcn_stp_is_ready(), mtk_wcn_stp_coredump_start_get());
+ 		if (!mtk_wcn_stp_is_ready()) {
++			pr_info("encore radio: wlan_probe_blocked stp_not_ready\n");
+ 			WMT_ERR_FUNC("ECHO_WMT_STATE: refusing WLAN probe: STP not ready\n");
+ 			return -1;
+ 		}
++		pr_info("encore radio: wlan_probe_start\n");
+ 		iRet = (*mtk_wcn_wlan_probe) ();
++		pr_info("encore radio: wlan_probe_result=%d\n", iRet);
+ 		pr_err("ECHO_WMT_STATE: wifi_func_on probe_ret=%d ready_after=%d coredump_after=%d\n",
+ 		       iRet, mtk_wcn_stp_is_ready(), mtk_wcn_stp_coredump_start_get());
+ 		if (iRet) {
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/wmt_chrdev_wifi.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/wmt_chrdev_wifi.c
+@@ -192,6 +192,7 @@
+ 		if (netdev == NULL) {
+ 			WIFI_ERR_FUNC("Fail to get %s net device\n", ifname);
+ 		} else {
++			pr_info("encore radio: wlan_reset_begin ifindex=%d\n", netdev->ifindex);
+ 			p2pmode.u4Enable = 0;
+ 			p2pmode.u4Mode = 0;
+ 
+@@ -230,13 +231,16 @@
+ 		up(&wr_mtx);
+ 	} else if (status == RESET_SUCCESS) {
+ 		WIFI_WARN_FUNC("WIFI state recovering...\n");
++		pr_info("encore radio: wlan_restart powered=%d\n", powered);
+ 
+ 		if (powered == 1) {
+ 			/* WIFI is on before whole chip reset, reopen it now */
+ 			if (MTK_WCN_BOOL_FALSE == mtk_wcn_wmt_func_on(WMTDRV_TYPE_WIFI)) {
++				pr_info("encore radio: wlan_func_on success=0\n");
+ 				WIFI_ERR_FUNC("WMT turn on WIFI fail!\n");
+ 				goto done;
+ 			} else {
++				pr_info("encore radio: wlan_func_on success=1\n");
+ 				WIFI_INFO_FUNC("WMT turn on WIFI success!\n");
+ 			}
+ 
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_rst.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_rst.c
+@@ -138,6 +138,8 @@
+ 			     ENUM_WMTDRV_TYPE_T eDstType,
+ 			     ENUM_WMTMSG_TYPE_T eMsgType, void *prMsgBody, unsigned int u4MsgLength)
+ {
++	bool queued;
++
+ 	switch (eMsgType) {
+ 	case WMTMSG_TYPE_RESET:
+ 		if (u4MsgLength == sizeof(ENUM_WMTRSTMSG_TYPE_T)) {
+@@ -154,14 +156,16 @@
+ 				DBGLOG(INIT, WARN, "Whole chip reset end!\n");
+ 				fgIsResetting = FALSE;
+ 				wifi_rst.rst_data = RESET_SUCCESS;
+-				schedule_work(&(wifi_rst.rst_work));
++				queued = schedule_work(&(wifi_rst.rst_work));
++				pr_info("encore radio: wlan_reset_end success=1 queued=%d\n", queued);
+ 				break;
+ 
+ 			case WMTRSTMSG_RESET_END_FAIL:
+ 				DBGLOG(INIT, WARN, "Whole chip reset fail!\n");
+ 				fgIsResetting = FALSE;
+ 				wifi_rst.rst_data = RESET_FAIL;
+-				schedule_work(&(wifi_rst.rst_work));
++				queued = schedule_work(&(wifi_rst.rst_work));
++				pr_info("encore radio: wlan_reset_end success=0 queued=%d\n", queued);
+ 				break;
+ 
+ 			default:

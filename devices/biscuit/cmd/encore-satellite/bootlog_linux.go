@@ -356,31 +356,53 @@ func recentRadioReset(line []byte, nowMicros int64) bool {
 	return err == nil && stamp >= 0 && stamp <= nowMicros && nowMicros-stamp < 5_000_000
 }
 
-func radioWiFiObservation(ctx context.Context) string {
+func radioWiFiObservation(ctx context.Context) (observation, wpaState string) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	status, err := exec.CommandContext(ctx, "wpa_cli", "-i", "wlan0", "status").Output()
 	_, state, ok := strings.Cut("\n"+string(status), "\nwpa_state=")
 	if err != nil || !ok {
-		return "wifi_status_unavailable"
+		return "wifi_status_unavailable", "unavailable"
 	}
-	if state, _, _ := strings.Cut(state, "\n"); state != "COMPLETED" {
-		return "wifi_not_associated"
+	state, _, _ = strings.Cut(state, "\n")
+	switch state {
+	case "COMPLETED":
+	case "DISCONNECTED", "INTERFACE_DISABLED", "INACTIVE", "SCANNING", "AUTHENTICATING", "ASSOCIATING", "ASSOCIATED", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE":
+		return "wifi_not_associated", state
+	default:
+		return "wifi_not_associated", "unknown"
 	}
 	routes, err := exec.CommandContext(ctx, "ip", "-4", "route", "show", "default", "dev", "wlan0").Output()
 	fields := strings.Fields(string(routes))
 	if err != nil || len(fields) < 3 || fields[0] != "default" || fields[1] != "via" {
-		return "wifi_associated_no_ipv4_gateway"
+		return "wifi_associated_no_ipv4_gateway", state
 	}
 	gateway, err := netip.ParseAddr(fields[2])
 	if err != nil || !gateway.Is4() || !gateway.IsGlobalUnicast() {
-		return "wifi_associated_no_ipv4_gateway"
+		return "wifi_associated_no_ipv4_gateway", state
 	}
 	// One local probe, bound to WLAN. Do not log addresses or command output.
 	if err := exec.CommandContext(ctx, "ping", "-I", "wlan0", "-c", "1", "-W", "1", gateway.String()).Run(); err != nil {
-		return "wifi_associated_gateway_unconfirmed"
+		return "wifi_associated_gateway_unconfirmed", state
 	}
-	return "wifi_associated_gateway_reachable"
+	return "wifi_associated_gateway_reachable", state
+}
+
+func postResetWiFiObservation(ctx context.Context, ifindexPath string) (observation, detail string) {
+	before, err := os.ReadFile(ifindexPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "interface_missing", ""
+	}
+	index, parseErr := strconv.Atoi(strings.TrimSpace(string(before)))
+	if err != nil || parseErr != nil || index <= 0 {
+		return "ifindex_unavailable", ""
+	}
+	observation, state := radioWiFiObservation(ctx)
+	after, err := os.ReadFile(ifindexPath)
+	if err != nil || !bytes.Equal(before, after) {
+		return "interface_changed", ""
+	}
+	return observation, fmt.Sprintf(" ifindex=%d wpa_state=%s", index, state)
 }
 
 func readSystemLog(ctx context.Context, records, radio, flight *bootLogQueue) {
@@ -435,10 +457,11 @@ func readSystemLog(ctx context.Context, records, radio, flight *bootLogQueue) {
 				queueBootLog(radio, "encore radio: post_reset_gateway_not_verified")
 				probeUntil = time.Time{}
 			} else {
-				observation := radioWiFiObservation(ctx)
-				if observation != lastObservation {
-					queueBootLog(radio, "encore radio: post_reset "+observation)
-					lastObservation = observation
+				observation, detail := postResetWiFiObservation(ctx, "/sys/class/net/wlan0/ifindex")
+				if observation+detail != lastObservation {
+					lastObservation = observation + detail
+					queueBootLog(radio, "encore radio: post_reset "+lastObservation)
+					queueBootLog(flight, "radio post_reset "+lastObservation)
 				}
 				if observation == "wifi_associated_gateway_reachable" {
 					probeUntil = time.Time{}
