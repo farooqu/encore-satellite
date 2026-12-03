@@ -26,8 +26,11 @@ def affected(paths, registry):
     result = set()
     common = []
     for path in paths:
-        if path in {"release/dev-automation.json", "release/dev-trains.json"}:
-            continue  # Policy can arm a target; it does not change its package.
+        if path in {"release/dev-automation.json", "release/dev-trains.json",
+                    "release/check.py", "release/dev_plan.py"} or (
+            path.startswith("release/test_") and path.endswith(".py")
+        ):
+            continue  # Selection policy and its tests do not change package bytes.
         if path == ".github/workflows/android-assistant.yml" or path.startswith("devices/android-assistant/"):
             if not path.endswith(".md"):
                 result.add(ASSISTANT)

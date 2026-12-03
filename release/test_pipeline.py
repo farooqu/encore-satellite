@@ -595,7 +595,7 @@ class PipelineTests(unittest.TestCase):
         def commit(subject, path):
             entry = self.repo / path
             entry.parent.mkdir(parents=True, exist_ok=True)
-            entry.write_text(subject)
+            entry.write_text(entry.read_text() + f"\n# {subject}\n" if path.startswith("release/") else subject)
             self.git("add", path)
             self.git("commit", "-qm", subject)
             return self.git("rev-parse", "HEAD").strip()
@@ -655,15 +655,25 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn("Update native OTA", shared["target_changelogs"][android])
         publish("android-0.1.7", shared_tip)
         publish("biscuit-0.1.7", shared_tip)
+        rook_tip = commit("feat(rook): add a board kernel", "devices/rook/packaging/rook.dts")
+        self.assertEqual(plan(rook_tip)["targets"], [])
+        policy_tip = commit("fix(release): classify Rook independently", "release/check.py")
+        self.assertEqual(plan(policy_tip)["targets"], [])
+        tests_tip = commit("test(release): cover Rook selection", "release/test_check.py")
+        self.assertEqual(plan(tests_tip)["targets"], [])
+        self.assertEqual(dev_plan.affected(["devices/rook/packaging/rook.dts",
+                                            "devices/unregistered/packaging/build.sh"], registry),
+                         {android, biscuit, "lab-linux-amd64"})
         build_inputs = commit("fix(build): pin shared Go modules", "go.sum")
         self.assertEqual(plan(build_inputs)["targets"], [android, biscuit])
         minor_tip = commit("feat(core): next minor", "core/session/session.go")
         minor_plan = plan(minor_tip)
-        self.assertEqual((minor_plan["version"], minor_plan["targets"]), ("0.2.0", [android, biscuit]))
+        # Legacy core SemVer still sees the Rook feature; package selection does not.
+        self.assertEqual((minor_plan["version"], minor_plan["targets"]), ("0.3.0", [android, biscuit]))
         # If the feature's CI fails, the next green push still plans against
         # the last published release, not the test fix's parent.
         retry = plan(commit("test(core): stabilize CI", "core/session/session_test.go"))
-        self.assertEqual((retry["version"], retry["targets"]), ("0.2.1", [android, biscuit]))
+        self.assertEqual((retry["version"], retry["targets"]), ("0.3.1", [android, biscuit]))
         for target in retry["targets"]:
             self.assertIn("### Features\n\n- Next minor", retry["target_changelogs"][target])
             self.assertNotIn("stabilize CI", retry["target_changelogs"][target])
@@ -757,6 +767,11 @@ class PipelineTests(unittest.TestCase):
             tablet_only = commit("fix(tablet): sharpen dashboard\n\nRelease-Targets: android-generic, biscuit",
                                  "devices/android-generic/Tablet.kt")
             self.assertEqual(dev_plan.plan(tablet_only, releases, registry, armed)["targets"], ["android-generic"])
+
+            self.assertEqual(dev_plan.affected(["devices/rook/packaging/rook.dts",
+                                                "release/dev_plan.py", "release/test_pipeline.py"], registry), set())
+            self.assertEqual(dev_plan.affected(["release/targets.json"], registry),
+                             {"android-generic", "biscuit", "lab-linux-amd64"})
 
             sendspin = commit("feat(sendspin): add Sendspin playback\n\nRelease-Targets: android-generic, biscuit",
                               "core/music.go", "devices/biscuit/Music.go", "devices/android-generic/Music.kt")

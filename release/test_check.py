@@ -163,6 +163,19 @@ class ImpactTests(unittest.TestCase):
         self.assert_impact(["devices/biscuit/profile.json", "platforms/android/Host.java"],
                            ["biscuit", "android-generic"])
 
+    def test_rook_is_known_but_not_an_android_or_biscuit_package(self):
+        self.assert_impact(["devices/rook/packaging/build-kernel.sh", "devices/rook/packaging/rook.dts"], [])
+        self.assert_impact(["devices/rook/packaging/rook.dts", "devices/biscuit/profile.json"], ["biscuit"])
+        self.assert_impact(["devices/rook-extra/packaging/build-kernel.sh"], self.all,
+                           ["devices/rook-extra/packaging/build-kernel.sh"])
+
+        future = copy.deepcopy(self.registry["targets"][1])
+        future.update(id="rook", status="planned", package_revision=0,
+                      depends_on=["platforms/linux/", "devices/rook/"])
+        self.registry["targets"].append(future)
+        check.validate(self.registry)
+        self.assert_impact(["devices/rook/packaging/rook.dts"], ["rook"])
+
     def test_lab_only_and_docs_only_keep_real_lab_check(self):
         self.assert_impact(["cmd/encore-lab/main.go", "lab/uv.lock"], ["lab-linux-amd64"])
         self.assert_impact(["README.md", "docs/foundation.md", "release/README.md",

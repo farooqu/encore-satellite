@@ -109,6 +109,14 @@ builds (except legal acknowledgement inputs). Executable files or schemas under
 unsafe paths select everything. Add new shared inputs and explicit dependency
 prefixes as real build contracts emerge; do not infer ownership from labels.
 
+`devices/rook/` is a known board bring-up area without a registered release
+package. Its changes still run repository CI, but do not select Android or
+Biscuit Dev. If Rook gains a declared target dependency, that target takes
+precedence. Dev selection policy (`release/check.py`, `release/dev_plan.py`,
+`release/dev-automation.json`, `release/dev-trains.json`) and `release/test_*.py`
+tests also run CI without changing package bytes; other release inputs remain
+shared package changes. Mixed commits still select any other affected targets.
+
 Shared changes can affect both Biscuit and Android, but they build and release
 independently. Each release must pass its own checks. A target-only packaging
 change does not require releasing the other target. Planned-target impact is

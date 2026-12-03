@@ -161,6 +161,10 @@ def select(paths, registry):
                           if any(path.startswith(p) for p in t["depends_on"])}
             if dependents:
                 affected.update(dependents)
+            elif path.startswith("devices/rook/"):
+                # Rook bring-up is not an Android or Biscuit package. If it is
+                # registered later, its declared dependents take precedence.
+                continue
             else:
                 unknown.append(path)
                 affected.update(all_targets)
