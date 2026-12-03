@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "../rook.dts"
+
+/ {
+	wl_reg_on: regulator-wl-reg-on {
+		compatible = "regulator-fixed";
+		regulator-name = "wlreg_on";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&pio 27 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+	};
+
+	rescue_xceiv: usb-phy-rescue { compatible = "usb-nop-xceiv"; };
+	wlan_xceiv: usb-phy-wlan { compatible = "usb-nop-xceiv"; };
+};
+
+&{/soc/usb@11200000} {
+	// Leave the second PHY bank free; the USB0 glue adds its own +0x800.
+	reg = <0 0x11200000 0 0x10000>, <0 0x11210000 0 0x900>;
+	usb-phy = <&rescue_xceiv>;
+};
+
+&pio {
+	uart1_pins: uart1-pins {
+		pins {
+			pinmux = <MT8163_PIN_81_URXD1__FUNC_URXD1>,
+				 <MT8163_PIN_82_UTXD1__FUNC_UTXD1>,
+				 <MT8163_PIN_51_EINT19__FUNC_UCTS1>,
+				 <MT8163_PIN_52_EINT20__FUNC_URTS1>;
+		};
+	};
+};
+
+&{/soc} {
+	serial@11003000 {
+		compatible = "mediatek,mt8163-uart", "mediatek,mt6577-uart";
+		reg = <0 0x11003000 0 0x1000>;
+		interrupts = <GIC_SPI 92 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&infracfg CLK_INFRA_UART1>, <&infracfg CLK_INFRA_AP_DMA>;
+		clock-names = "baud", "bus";
+		pinctrl-names = "default";
+		pinctrl-0 = <&uart1_pins>;
+		uart-has-rtscts;
+
+		bluetooth {
+			compatible = "brcm,bcm43569a2-bt";
+			shutdown-gpios = <&pio 28 GPIO_ACTIVE_HIGH>;
+			max-speed = <3000000>;
+			firmware-name = "brcm/BCM43569A2-rook.hcd";
+			// Private staging adds this unit's local-bd-address and enables it.
+			status = "disabled";
+		};
+	};
+
+	usb@11270000 {
+		compatible = "mediatek,mt8163-usb11";
+		reg = <0 0x11270000 0 0x10000>, <0 0x11210900 0 0x100>;
+		interrupts = <GIC_SPI 73 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "mc";
+		clocks = <&apmixedsys CLK_APMIXED_UNIVPLL>, <&infracfg CLK_INFRA_USB_MCU>,
+			 <&infracfg CLK_INFRA_ICUSB>;
+		clock-names = "usbpll", "usbmcu", "icusb";
+		usb-phy = <&wlan_xceiv>;
+		host-power-supply = <&wl_reg_on>;
+		dr_mode = "host";
+	};
+};

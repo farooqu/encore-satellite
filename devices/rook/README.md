@@ -35,7 +35,8 @@ reselecting the already configured fixed role during probe, rejects changing
 fixed roles, and leaves OTG mode switching alone. The three ARM64 Kconfig gates
 are separate from this USB fix. The EVT and HVT DTBs retain their distinct
 volume-key GPIO assignments. This is a minimal USB-rescue kernel: there is no
-eMMC, display, audio, Wi-Fi or Bluetooth board port in the recipe.
+eMMC, display, audio, Wi-Fi or Bluetooth in the default build. For a separate,
+opt-in build and private firmware staging, see [bench connectivity](packaging/connectivity/README.md).
 
 ## What remains separate
 
@@ -48,8 +49,8 @@ recovery and independently verify an assembled boot image before trying it.
 
 Rook needs its own storage/recovery and rootfs design, round display and
 Goodix touch, six-channel SPI audio and `i2s_to_spi_6ch_v183.bin` firmware,
-Broadcom Wi-Fi on the second USB host, UART Bluetooth, and measured physical
-microphone privacy. Biscuit's A/B boot layout, nine-channel audio, LED ring,
+radio qualification on hardware, and measured physical microphone privacy.
+Biscuit's A/B boot layout, nine-channel audio, LED ring,
 and MediaTek WMT/STP radio path are not Rook implementations. Reusable Linux
 host and Incubator behavior belong to `platforms/linux`, `core`, and `backends`;
 Rook wiring and qualification belong here as each feature is implemented.

@@ -1,0 +1,310 @@
+Subject: [PATCH] Rook: add BCM43569A2 connectivity
+
+Keep the two MUSB controllers independent, bring up USB11 without DMA,
+and load the staged board HCD before switching the UART baud rate.
+
+diff --git a/include/linux/usb/musb.h b/include/linux/usb/musb.h
+--- a/include/linux/usb/musb.h
++++ b/include/linux/usb/musb.h
+@@ -67,6 +67,7 @@
+ 	/* MUSB configuration-specific details */
+ 	unsigned	multipoint:1;	/* multipoint device */
+ 	unsigned	dyn_fifo:1 __deprecated; /* supports dynamic fifo sizing */
++	unsigned	pio_only:1;	/* do not use DMA for this controller */
+ 
+ 	/* need to explicitly de-assert the port reset after resume? */
+ 	unsigned	host_port_deassert_reset_at_resume:1;
+diff --git a/drivers/usb/musb/musb_core.c b/drivers/usb/musb/musb_core.c
+--- a/drivers/usb/musb/musb_core.c
++++ b/drivers/usb/musb/musb_core.c
+@@ -2478,7 +2478,7 @@
+ 	if (status < 0)
+ 		goto err_usb_phy_init;
+ 
+-	if (use_dma && dev->dma_mask) {
++	if (use_dma && dev->dma_mask && !musb->config->pio_only) {
+ 		musb->dma_controller =
+ 			musb_dma_controller_create(musb, musb->mregs);
+ 		if (IS_ERR(musb->dma_controller)) {
+diff --git a/drivers/usb/musb/musb_host.c b/drivers/usb/musb/musb_host.c
+--- a/drivers/usb/musb/musb_host.c
++++ b/drivers/usb/musb/musb_host.c
+@@ -2694,9 +2694,21 @@
+ int musb_host_alloc(struct musb *musb)
+ {
+ 	struct device	*dev = musb->controller;
++	const struct hc_driver *driver = &musb_hc_driver;
++
++	if (musb->config->pio_only) {
++		struct hc_driver *pio = devm_kmemdup(dev, driver, sizeof(*pio), GFP_KERNEL);
++
++		if (!pio)
++			return -ENOMEM;
++		pio->flags &= ~HCD_DMA;
++		pio->map_urb_for_dma = NULL;
++		pio->unmap_urb_for_dma = NULL;
++		driver = pio;
++	}
+ 
+ 	/* usbcore sets dev->driver_data to hcd, and sometimes uses that... */
+-	musb->hcd = usb_create_hcd(&musb_hc_driver, dev, dev_name(dev));
++	musb->hcd = usb_create_hcd(driver, dev, dev_name(dev));
+ 	if (!musb->hcd)
+ 		return -EINVAL;
+ 
+diff --git a/drivers/usb/musb/mediatek.c b/drivers/usb/musb/mediatek.c
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -50,6 +50,7 @@
+ 	unsigned int num_clks;
+ 	bool phy_optional;
+ 	bool needs_soc_phy_recover;
++	bool internal_host;
+ };
+ 
+ static const char * const mtk_musb_clock_names[] = {
+@@ -72,6 +73,17 @@
+ 	.needs_soc_phy_recover = true,
+ };
+ 
++static const char * const mt8163_usb11_clock_names[] = {
++	"usbpll", "usbmcu", "icusb",
++};
++
++static const struct mtk_musb_data mt8163_usb11_data = {
++	.clock_names = mt8163_usb11_clock_names,
++	.num_clks = ARRAY_SIZE(mt8163_usb11_clock_names),
++	.phy_optional = true,
++	.internal_host = true,
++};
++
+ struct mtk_glue {
+ 	struct device *dev;
+ 	struct musb *musb;
+@@ -129,6 +141,39 @@
+ 			       mt8163_usb_phy_read8(glue, offset) & ~mask);
+ }
+ 
++static void mt8163_usb11_update(void __iomem *phy, u32 reg, u8 clear, u8 set)
++{
++	writeb((readb(phy + reg) & ~clear) | set, phy + reg);
++}
++
++/*
++ * MT8163 MUSBFSH recover sequence from the vendor USB11 glue
++ * (Copyright (C) 2017 MediaTek Inc., GPL-2.0-only). The supplied resource
++ * is only the USB11 bank (SIF + 0x900), not USB0's PHY.
++ */
++static void mt8163_usb11_recover(void __iomem *phy)
++{
++	mt8163_usb11_update(phy, 0x6b, 0x04, 0);
++	mt8163_usb11_update(phy, 0x6e, 0x01, 0);
++	mt8163_usb11_update(phy, 0x1a, 0x80, 0);
++	mt8163_usb11_update(phy, 0x22, 0x03, 0);
++	mt8163_usb11_update(phy, 0x6a, 0x04, 0);
++	udelay(800);
++	mt8163_usb11_update(phy, 0x6c, 0x10, 0x2e);
++	mt8163_usb11_update(phy, 0x6d, 0, 0x3e);
++	mt8163_usb11_update(phy, 0x1d, 0x10, 0);
++	mt8163_usb11_update(phy, 0x68, 0xf4, 0);
++	mt8163_usb11_update(phy, 0x69, 0x3c, 0);
++	mt8163_usb11_update(phy, 0x6a, 0xba, 0);
++	mt8163_usb11_update(phy, 0x1a, 0x80, 0x10);
++	udelay(800);
++	mt8163_usb11_update(phy, 0x6c, 0x10, 0x2e);
++	udelay(100);
++	mt8163_usb11_update(phy, 0x6c, 0x2e, 0x10);
++	udelay(5);
++	mt8163_usb11_update(phy, 0x6c, 0x10, 0x2c);
++}
++
+ /*
+  * MT8163 predates the upstream generic MediaTek USB2 PHY provider.  Its
+  * vendor kernel released the integrated PHY from save-current state every
+@@ -827,7 +872,7 @@
+ 			l1_ints, musb->int_usb, musb->int_rx, musb->int_tx);
+ 
+ #if defined(CONFIG_USB_INVENTRA_DMA)
+-	if (l1_ints & DMA_INT_STATUS)
++	if ((l1_ints & DMA_INT_STATUS) && musb->dma_controller)
+ 		retval = dma_controller_irq(irq, musb->dma_controller);
+ #endif
+ 	return retval;
+@@ -941,6 +986,9 @@
+ 	musb->is_host = false;
+ 	musb->isr = mtk_musb_interrupt;
+ 
++	if (glue->data->internal_host)
++		mt8163_usb11_recover(glue->phy_base);
++
+ 	/* Set TX/RX toggle enable */
+ 	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
+ 	musb_writew(musb->mregs, MUSB_RXTOGEN, MTK_TOGGLE_EN);
+@@ -964,11 +1012,12 @@
+ 	}
+ 
+ #if defined(CONFIG_USB_INVENTRA_DMA)
+-	musb_writel(musb->mregs, MUSB_HSDMA_INTR,
+-		    DMA_INTR_STATUS_MSK | DMA_INTR_UNMASK_SET_MSK);
++	if (!glue->data->internal_host)
++		musb_writel(musb->mregs, MUSB_HSDMA_INTR,
++			    DMA_INTR_STATUS_MSK | DMA_INTR_UNMASK_SET_MSK);
+ #endif
+ 	musb_writel(musb->mregs, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
+-		    USBCOM_INT_STATUS | DMA_INT_STATUS);
++		    USBCOM_INT_STATUS | (glue->data->internal_host ? 0 : DMA_INT_STATUS));
+ 	return 0;
+ 
+ err_phy_power_on:
+@@ -1003,11 +1052,21 @@
+ static u16 mtk_musb_set_toggle(struct musb_qh *qh, int is_out, struct urb *urb)
+ {
+ 	struct musb *musb = qh->hw_ep->musb;
++	struct mtk_glue *glue = dev_get_drvdata(musb->controller->parent);
+ 	u8 epnum = qh->hw_ep->epnum;
+ 	u16 value, toggle;
+ 
+ 	toggle = usb_gettoggle(urb->dev, qh->epnum, is_out);
+ 
++	if (glue->data->internal_host) {
++		u32 reg = is_out ? MUSB_TXTOG : MUSB_RXTOG;
++
++		/* USB11's high half is the per-endpoint write enable. */
++		musb_writel(musb->mregs, reg, BIT(epnum + 16) | (toggle << epnum));
++		musb_writel(musb->mregs, reg, toggle << epnum);
++		return 0;
++	}
++
+ 	if (is_out) {
+ 		value = musb_readw(musb->mregs, MUSB_TXTOG);
+ 		value |= toggle << epnum;
+@@ -1088,6 +1147,26 @@
+ 	.ram_bits = MTK_MUSB_RAM_BITS,
+ };
+ 
++static struct musb_fifo_cfg mt8163_usb11_fifo[] = {
++	MUSB_EP_FIFO_SINGLE(1, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(1, FIFO_RX, 512),
++	MUSB_EP_FIFO_SINGLE(2, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(2, FIFO_RX, 512),
++	MUSB_EP_FIFO_SINGLE(3, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(3, FIFO_RX, 512),
++	MUSB_EP_FIFO_SINGLE(4, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(4, FIFO_RX, 512),
++	MUSB_EP_FIFO_SINGLE(5, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(5, FIFO_RX, 512),
++	MUSB_EP_FIFO_SINGLE(6, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(6, FIFO_RX, 512),
++	MUSB_EP_FIFO_SINGLE(7, FIFO_TX, 512), MUSB_EP_FIFO_SINGLE(7, FIFO_RX, 512),
++};
++
++static const struct musb_hdrc_config mt8163_usb11_config = {
++	.fifo_cfg = mt8163_usb11_fifo,
++	.fifo_cfg_size = ARRAY_SIZE(mt8163_usb11_fifo),
++	.multipoint = true,
++	.dyn_fifo = true,
++	.pio_only = true, /* USB11's four-channel DMA path is not qualified. */
++	.num_eps = 8,
++	.ram_bits = 11,
++};
++
+ static const struct platform_device_info mtk_dev_info = {
+ 	.name = "musb-hdrc",
+ 	.id = PLATFORM_DEVID_AUTO,
+@@ -1171,6 +1250,19 @@
+ 	else if (IS_ENABLED(CONFIG_USB_MUSB_GADGET))
+ 		pdata->mode = USB_DR_MODE_PERIPHERAL;
+ 
++	if (glue->data->internal_host) {
++		if (pdata->mode != USB_DR_MODE_HOST)
++			return dev_err_probe(dev, -EINVAL, "USB11 must be fixed host\n");
++		pdata->config = &mt8163_usb11_config;
++		glue->phy_base = devm_platform_ioremap_resource(pdev, 1);
++		if (IS_ERR(glue->phy_base))
++			return PTR_ERR(glue->phy_base);
++		/* The Rook internal radio has WL_REG_ON, not a switched 5 V VBUS. */
++		ret = devm_regulator_get_enable(dev, "host-power");
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to enable host power\n");
++	}
++
+ 	switch (pdata->mode) {
+ 	case USB_DR_MODE_HOST:
+ 		glue->phy_mode = PHY_MODE_USB_HOST;
+@@ -1199,14 +1291,18 @@
+ 		return PTR_ERR(glue->phy);
+ 	}
+ 
+-	glue->usb_phy = usb_phy_generic_register();
+-	if (IS_ERR(glue->usb_phy)) {
+-		dev_err(dev, "fail to registering usb-phy %ld\n",
+-			PTR_ERR(glue->usb_phy));
+-		return PTR_ERR(glue->usb_phy);
++	if (of_property_present(np, "usb-phy")) {
++		glue->xceiv = devm_usb_get_phy_by_phandle(dev, "usb-phy", 0);
++	} else {
++		if (glue->data->internal_host)
++			return dev_err_probe(dev, -EINVAL, "USB11 requires its own usb-phy\n");
++
++		glue->usb_phy = usb_phy_generic_register();
++		if (IS_ERR(glue->usb_phy))
++			return PTR_ERR(glue->usb_phy);
++		glue->xceiv = devm_usb_get_phy(dev, USB_PHY_TYPE_USB2);
+ 	}
+ 
+-	glue->xceiv = devm_usb_get_phy(dev, USB_PHY_TYPE_USB2);
+ 	if (IS_ERR(glue->xceiv)) {
+ 		ret = PTR_ERR(glue->xceiv);
+ 		dev_err(dev, "fail to getting usb-phy %d\n", ret);
+@@ -1266,6 +1362,7 @@
+ #ifdef CONFIG_OF
+ static const struct of_device_id mtk_musb_match[] = {
+ 	{ .compatible = "mediatek,mt8163-usb20", .data = &mt8163_musb_data },
++	{ .compatible = "mediatek,mt8163-usb11", .data = &mt8163_usb11_data },
+ 	{ .compatible = "mediatek,mtk-musb", .data = &mtk_musb_data },
+ 	{},
+ };
+diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -572,6 +572,7 @@
+ 	const struct bcm_subver_table *bcm_subver_table;
+ 	const char *hw_name = NULL;
+ 	const char *board_name;
++	const char *firmware_name;
+ 	char postfix[16] = "";
+ 	int fw_name_count = 0;
+ 	bcm_fw_name *fw_name;
+@@ -629,6 +630,18 @@
+ 	if (*fw_load_done)
+ 		return 0;
+ 
++	/* An explicit board patch must not fall back to another chip's HCD. */
++	if (!device_property_read_string(hdev->dev.parent, "firmware-name",
++					 &firmware_name)) {
++		err = request_firmware(&fw, firmware_name, &hdev->dev);
++		if (err)
++			return err;
++		err = btbcm_patchram(hdev, fw);
++		release_firmware(fw);
++		*fw_load_done = !err;
++		return err;
++	}
++
+ 	if (hdev->bus == HCI_USB) {
+ 		/* Read USB Product Info */
+ 		skb = btbcm_read_usb_product(hdev);
+diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -621,6 +621,8 @@
+ 		err = bcm_set_baudrate(hu, speed);
+ 		if (!err)
+ 			host_set_baudrate(hu, speed);
++		else if (bcm->dev && device_property_present(bcm->dev->dev, "firmware-name"))
++			return err;
+ 	}
+ 
+ 	/* PCM parameters if provided */
+@@ -1575,6 +1577,7 @@
+ 	{ .compatible = "brcm,bcm43438-bt", .data = &bcm43438_device_data },
+ 	{ .compatible = "brcm,bcm4349-bt", .data = &bcm43438_device_data },
+ 	{ .compatible = "brcm,bcm43540-bt", .data = &bcm4354_device_data },
++	{ .compatible = "brcm,bcm43569a2-bt", .data = &bcm4354_device_data },
+ 	{ .compatible = "brcm,bcm4335a0" },
+ 	{ .compatible = "cypress,cyw4373a0-bt", .data = &cyw4373a0_device_data },
+ 	{ .compatible = "infineon,cyw55572-bt", .data = &cyw55572_device_data },
