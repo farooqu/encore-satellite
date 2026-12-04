@@ -1,4 +1,12 @@
+From f7b0234d4370100fb6c9ddfc4b614ad49367d63c Mon Sep 17 00:00:00 2001
+From: Amp <amp@ampcode.com>
+Date: Fri, 4 Dec 2026 00:00:33 +0000
+Subject: [PATCH] arm64: enable MT8163 clock, pinctrl and SCPSYS drivers
+
+Source: Encore devices/rook/packaging/mt8163-arm64.patch at c5e32de57fbe5d37847c2fe2b9bbca0e893d61c8
+
 diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+index 8eb0b7b2a..f76aef04a 100644
 --- a/drivers/clk/mediatek/Kconfig
 +++ b/drivers/clk/mediatek/Kconfig
 @@ -408,7 +408,7 @@ config COMMON_CLK_MT8135
@@ -11,6 +19,7 @@ diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
  	default MACH_MT8163
  	help
 diff --git a/drivers/pinctrl/mediatek/Kconfig b/drivers/pinctrl/mediatek/Kconfig
+index 4d5fa9925..acf702144 100644
 --- a/drivers/pinctrl/mediatek/Kconfig
 +++ b/drivers/pinctrl/mediatek/Kconfig
 @@ -74,7 +74,7 @@ config PINCTRL_MT8135
@@ -23,6 +32,7 @@ diff --git a/drivers/pinctrl/mediatek/Kconfig b/drivers/pinctrl/mediatek/Kconfig
  	default MACH_MT8163
  	select PINCTRL_MTK
 diff --git a/drivers/soc/mediatek/Kconfig b/drivers/soc/mediatek/Kconfig
+index 028867316..533da8ad2 100644
 --- a/drivers/soc/mediatek/Kconfig
 +++ b/drivers/soc/mediatek/Kconfig
 @@ -57,7 +57,7 @@ config MTK_SCPSYS

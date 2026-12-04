@@ -80,6 +80,12 @@ class BiscuitSourceTests(unittest.TestCase):
                 verify(source, runtime)
             source["sendspin-source.tar.gz"] = music["source.tar.gz"]
             verify(source, runtime)
+            pins["Echo_Dot_src-6.5.7.1-20251024.tar.bz2"] = sha(b"Amazon source archive")
+            with self.assertRaisesRegex(ValueError, "FPGA source record differs"):
+                verify(source, runtime)
+            kernel["fpga_source_sha256"] = pins["Echo_Dot_src-6.5.7.1-20251024.tar.bz2"]
+            sources["kernel"].write_bytes(archive({"manifest.json": json.dumps(kernel).encode()}))
+            verify(source, runtime)
             runtime["usr/share/licenses/encore/sendspin/README.txt"] = b"substituted"
             with self.assertRaisesRegex(ValueError, "artifact differs from provenance: notices/README.txt"):
                 verify(source, runtime)

@@ -9,15 +9,14 @@ bench instrumentation and is not an output of this recipe.
 
 ## Kernel baseline
 
-Use the LibreEcho-Linux source archive at
-[`5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0`](https://github.com/aslater3/LibreEcho-Linux/tree/5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0)
-(SHA-256 `f58e578ff17b3b3d216416f8aa5f0e5308413f13a0d5c784cdef5b0ec32be2d6`),
-AArch64 GCC 14.2.0, `make`, `patch`, `gzip`, and `dtc`. The build refuses a
-different archive or compiler and requires a new output directory:
+Use the [pinned kernel.org Linux 6.1.178 archive and shared MT8163 series](../../platforms/linux/mt8163/README.md),
+AArch64 GCC 14.2.0, Git, Python 3.12+, `make`, `xz`, `gzip`, and `dtc`.
+The build refuses a different archive or compiler and requires a new output directory:
 
 ```sh
+python3 platforms/linux/mt8163/source.py fetch build/kernel-inputs/linux-6.1.178.tar.xz
 JOBS=4 sh devices/rook/packaging/build-kernel.sh \
-  /path/to/libreecho-source.tar.gz build/rook/kernel
+  build/kernel-inputs/linux-6.1.178.tar.xz build/rook/kernel
 ```
 
 The recipe writes the AArch64 `Image` under `out/`, both Rook EVT/HVT DTBs,
@@ -32,8 +31,8 @@ The board tree selects fixed USB peripheral mode, MT6323 VUSB and the matching
 USB clock chain. The fragment keeps `MFD_SYSCON` (which selects
 `REGMAP_MMIO`) and Inventra DMA enabled; the small MediaTek MUSB patch accepts
 reselecting the already configured fixed role during probe, rejects changing
-fixed roles, and leaves OTG mode switching alone. The three ARM64 Kconfig gates
-are separate from this USB fix. The EVT and HVT DTBs retain their distinct
+fixed roles, and leaves OTG mode switching alone. The ARM64 Kconfig gates live
+in the shared MT8163 series. The EVT and HVT DTBs retain their distinct
 volume-key GPIO assignments. This is a minimal USB-rescue kernel: there is no
 eMMC, display, audio, Wi-Fi or Bluetooth board port in the recipe.
 

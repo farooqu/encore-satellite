@@ -1,17 +1,13 @@
 #!/bin/sh
-# Offline LibreEcho 6.1 Rook kernel build. Does not access a device.
+# Offline kernel.org-based Rook kernel build. Does not access a device.
 set -eu
 
 if [ "$#" -ne 2 ]; then
-    echo "usage: $0 LIBREECHO_SOURCE.tar.gz OUTPUT_DIRECTORY" >&2
+    echo "usage: $0 LINUX_SOURCE.tar.xz OUTPUT_DIRECTORY" >&2
     exit 2
 fi
 
 recipe=$(dirname -- "$(realpath -- "$0")")
-sha=$(sha256sum < "$1")
-test "${sha%% *}" = f58e578ff17b3b3d216416f8aa5f0e5308413f13a0d5c784cdef5b0ec32be2d6 || {
-    echo 'LibreEcho source archive SHA-256 mismatch' >&2; exit 1;
-}
 test "$(aarch64-linux-gnu-gcc -dumpfullversion)" = 14.2.0 || {
     echo 'Rook build requires AArch64 GCC 14.2.0' >&2; exit 1;
 }
@@ -20,10 +16,9 @@ mkdir -p -- "$(dirname -- "$2")"
 mkdir -- "$2"
 output=$(realpath -- "$2")
 src=$output/src out=$output/out
-mkdir "$src" "$out"
-tar -xzf "$1" --strip-components=1 -C "$src"
-patch -d "$src" -p1 --fuzz=0 < "$recipe/mt8163-arm64.patch"
-patch -d "$src" -p1 --fuzz=0 < "$recipe/mt8163-musb-fixed-mode.patch"
+mkdir "$out"
+python3 "$recipe/../../../platforms/linux/mt8163/source.py" prepare "$1" "$src" \
+    "$recipe/mt8163-musb-fixed-mode.patch"
 config=$recipe/rook.fragment
 
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-

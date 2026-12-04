@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tarfile
 
+from arm64_probe import FPGA_ARCHIVE
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FILES = {"alpine-apks.tar.gz", "alpine-source.tar.gz", "apk-tools-static.apk", "audited-header.bin",
@@ -25,7 +27,8 @@ def read_lock(data):
     hashes = lock.get("sha256")
     if (set(lock) != {"external_bundle_tag", "sha256"}
             or (tag is not None and (not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag)))
-            or not isinstance(hashes, dict) or set(hashes) != FILES
+            # The release validator also reads locks from historical receipts.
+            or not isinstance(hashes, dict) or set(hashes) not in (FILES, FILES | {FPGA_ARCHIVE})
             or not all(isinstance(h, str) and re.fullmatch(r"[a-f0-9]{64}", h) for h in hashes.values())):
         raise ValueError("invalid Biscuit external-input lock")
     return lock
@@ -142,7 +145,7 @@ def main():
                GOROOT=str(work / "go"), GOTOOLCHAIN="local", GOFLAGS="-mod=readonly")
     kernel = work / "kernel"
     subprocess.run([sys.executable, HERE / "arm64_probe.py", "--source-archive", inputs / "linux-source.tar.gz",
-                    "--output", kernel, "--jobs", str(args.jobs)], check=True)
+                    "--fpga-source", inputs / FPGA_ARCHIVE, "--output", kernel, "--jobs", str(args.jobs)], check=True)
     ca = build_base(inputs, work, kernel)
     from starter_build import build_sendspin
     sendspin = work / "sendspin"

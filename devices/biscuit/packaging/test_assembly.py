@@ -44,6 +44,11 @@ class BootDecisionTests(unittest.TestCase):
 
     def test_external_lock_rejects_prebuilt_outputs_and_substituted_inputs(self):
         lock = locked_build.read_lock((HERE / "ci-inputs.json").read_bytes())
+        fpga = locked_build.FPGA_ARCHIVE
+        (self.root / fpga).write_bytes(b"substitute Amazon archive")
+        with self.assertRaisesRegex(ValueError, "external input changed: " + re.escape(fpga)):
+            locked_build.verify_inputs(self.root, lock["sha256"])
+        lock["sha256"][fpga] = hashlib.sha256((self.root / fpga).read_bytes()).hexdigest()
         (self.root / "alpine-apks.tar.gz").write_bytes(b"substitute external bytes")
         with self.assertRaisesRegex(ValueError, "external input changed: alpine-apks.tar.gz"):
             locked_build.verify_inputs(self.root, lock["sha256"])

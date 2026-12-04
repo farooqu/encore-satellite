@@ -1,4 +1,4 @@
-name: Biscuit · Check Linux kernel
+name: MT8163 · Check Linux kernels
 
 on:
   workflow_dispatch:
@@ -6,12 +6,16 @@ on:
     paths:
       - '.github/workflows/biscuit-kernel.yml'
       - 'devices/biscuit/packaging/**'
+      - 'devices/rook/packaging/**'
+      - 'platforms/linux/mt8163/**'
       - 'Makefile'
   push:
     branches: [main]
     paths:
       - '.github/workflows/biscuit-kernel.yml'
       - 'devices/biscuit/packaging/**'
+      - 'devices/rook/packaging/**'
+      - 'platforms/linux/mt8163/**'
       - 'Makefile'
 
 permissions:
@@ -21,6 +25,10 @@ jobs:
   kernel:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [biscuit, rook]
     container:
       image: debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
     steps:
@@ -29,26 +37,30 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git make gcc gcc-aarch64-linux-gnu libc6-dev libssl-dev libelf-dev \
-            bc patch curl perl python3 flex bison
+            bc curl perl python3 flex bison xz-utils device-tree-compiler
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # Only source archives are cached; the recipe verifies their locked hashes.
-      # Build outputs are never restored from an unqualified binary cache.
+      # Cache only the verified kernel.org archive, not firmware or build outputs.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .amp/in/orb-backup/biscuit61/linux-source.tar.gz
-          key: biscuit-kernel-source-2d763595ea9299add581aad7bac95749b82b0705ff9c992ddf1ed16d52747087
-      - name: Build and verify Linux 6.1 for AArch64
+          path: build/kernel-inputs/linux-source.tar.gz
+          key: mt8163-kernel-source-${{ hashFiles('platforms/linux/mt8163/source.json') }}
+      - name: Build and verify Biscuit Image and DTB
+        if: matrix.board == 'biscuit'
         run: |
           set -eu
-          source=.amp/in/orb-backup/biscuit61/linux-source.tar.gz
-          if [ ! -f "$source" ]; then
-            mkdir -p "$(dirname "$source")"
-            curl --fail --silent --show-error --location --output "$source" \
-              https://api.github.com/repos/aslater3/LibreEcho-Linux/tarball/5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0
-          fi
-          make biscuit-kernel BISCUIT_KERNEL_SOURCE="$source" BISCUIT_KERNEL_JOBS=4
+          inputs=build/kernel-inputs
+          sh devices/biscuit/packaging/fetch-kernel-inputs.sh "$inputs"
+          make biscuit-kernel BISCUIT_KERNEL_SOURCE="$inputs/linux-source.tar.gz" \
+            BISCUIT_FPGA_SOURCE="$inputs/Echo_Dot_src-6.5.7.1-20251024.tar.bz2" BISCUIT_KERNEL_JOBS=4
+      - name: Build and verify Rook Image and EVT/HVT DTBs
+        if: matrix.board == 'rook'
+        run: |
+          set -eu
+          source=build/kernel-inputs/linux-source.tar.gz
+          python3 platforms/linux/mt8163/source.py fetch "$source"
+          JOBS=4 sh devices/rook/packaging/build-kernel.sh "$source" build/rook/kernel
       # The exact FPGA has an owner-approved dev/production policy exception,
       # not legal clearance or publication approval; see FPGA-PROVENANCE.txt.
       # Keep kernel/source-kit uploads disabled pending concrete approval.

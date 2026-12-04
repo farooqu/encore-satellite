@@ -229,12 +229,13 @@ Release promotion is not performed by the automatic Dev workflow.
 
 1. `devices/biscuit/packaging/ci-inputs.json` locks only external
    bytes. CI fetches the pinned upstream Linux source and Go archives from
-   their upstream URLs. Once approved for this use, retain the exact other
+   their upstream URLs and the microphone FPGA source archive from Amazon.
+   Once approved for this use, retain the exact other
    four files (`alpine-apks.tar.gz`, `alpine-source.tar.gz`, `apk-tools-static.apk`,
    `audited-header.bin`) at an immutable tag and set `external_bundle_tag` in a
    reviewed commit. Null leaves GitHub artifact assembly disabled. Do not
    republish the upstream kernel input archive or include stock radio firmware.
-   For a private, local build, supply all seven locked files directly to
+   For a private, local build, supply all locked files directly to
    `locked_build.py --inputs`; no release tag or upload is required.
 2. After **CI · Repository checks**, **Biscuit · Build Dev packages** checks out
    the exact main commit, builds Linux and the DTB from that tree's recipe, and constructs

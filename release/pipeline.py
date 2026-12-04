@@ -187,6 +187,9 @@ def verify_biscuit_sources(receipt, manifest, sources, rootfs):
                 kernel["files"]["Image"]["sha256"] == manifest["kernel_image_sha256"] and
                 kernel["files"]["biscuit-arm64-probe.dtb"]["sha256"] == manifest["dtb_sha256"],
                 "kernel source record differs from the locked build and starter")
+        fpga = pins.get("Echo_Dot_src-6.5.7.1-20251024.tar.bz2")
+        if fpga is not None:
+            require(kernel.get("fpga_source_sha256") == fpga, "FPGA source record differs from the locked build")
 
 
 def inspect_artifact(receipt, path, aapt="aapt", apksigner="apksigner"):

@@ -126,11 +126,12 @@ jobs:
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             make gcc gcc-aarch64-linux-gnu libc6-dev libssl-dev libelf-dev bc patch curl perl flex bison \
-            binutils cmake ninja-build
+            binutils cmake ninja-build xz-utils
       - name: Fetch the locked external inputs (no prebuilt Encore assets)
         if: steps.inputs.outputs.tag != ''
         env:
           INPUT_TAG: ${{ steps.inputs.outputs.tag }}
+          PACKAGING: ${{ steps.inputs.outputs.packaging }}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INPUT_TAG" \
@@ -139,8 +140,13 @@ jobs:
           gh release download "$INPUT_TAG" --repo "$GITHUB_REPOSITORY" --dir "$inputs" \
             --pattern alpine-apks.tar.gz --pattern alpine-source.tar.gz \
             --pattern apk-tools-static.apk --pattern audited-header.bin
-          curl --fail --silent --show-error --location --output "$inputs/linux-source.tar.gz" \
-            https://api.github.com/repos/aslater3/LibreEcho-Linux/tarball/5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0
+          if [[ -f "$PACKAGING/fetch-kernel-inputs.sh" ]]; then
+            sh "$PACKAGING/fetch-kernel-inputs.sh" "$inputs"
+          else
+            # A manual rebuild of a historical source keeps its original input.
+            curl --fail --silent --show-error --location --output "$inputs/linux-source.tar.gz" \
+              https://api.github.com/repos/aslater3/LibreEcho-Linux/tarball/5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0
+          fi
           curl --fail --silent --show-error --location --output "$inputs/go-linux-amd64.tar.gz" \
             https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
           curl --fail --silent --show-error --location --output "$inputs/go-source.tar.gz" \

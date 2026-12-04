@@ -37,8 +37,8 @@ biscuit-check:
 	@for f in arm64-init arm64-boot.sh arm64-probe-init usb-rescue runtime-service stock-firmware; do sh -n devices/biscuit/packaging/$$f || exit; done
 
 biscuit-kernel:
-	@test -n "$(BISCUIT_KERNEL_SOURCE)" || { echo 'Set BISCUIT_KERNEL_SOURCE to the pinned LibreEcho source archive'; exit 1; }
-	python3 devices/biscuit/packaging/arm64_probe.py --source-archive "$(BISCUIT_KERNEL_SOURCE)" --output "$(BISCUIT_KERNEL_ROOT)" --jobs "$(BISCUIT_KERNEL_JOBS)"
+	@test -n "$(BISCUIT_KERNEL_SOURCE)" && test -n "$(BISCUIT_FPGA_SOURCE)" || { echo 'Set BISCUIT_KERNEL_SOURCE and BISCUIT_FPGA_SOURCE to the pinned Linux and Amazon source archives'; exit 1; }
+	python3 devices/biscuit/packaging/arm64_probe.py --source-archive "$(BISCUIT_KERNEL_SOURCE)" --fpga-source "$(BISCUIT_FPGA_SOURCE)" --output "$(BISCUIT_KERNEL_ROOT)" --jobs "$(BISCUIT_KERNEL_JOBS)"
 
 biscuit-base:
 	mkdir -p build/biscuit

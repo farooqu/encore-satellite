@@ -310,18 +310,20 @@ The loggers do not change any health decision or update timeout.
 ## Build locally
 
 Use Linux, Python 3.12+, Go from `go.mod`, AArch64 cross GCC 14.2.0,
-binutils, make, patch, flex, bison, libssl/libelf development headers, bc and dtc.
+binutils, make, Git, xz, flex, bison, libssl/libelf development headers, bc and dtc.
 The initial build was checked using Debian GCC 14.2.0-19 and binutils 2.44.
-Supply the exact GitHub source archive:
-`https://api.github.com/repos/aslater3/LibreEcho-Linux/tarball/5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0`.
-The builder verifies SHA-256
-`2d763595ea9299add581aad7bac95749b82b0705ff9c992ddf1ed16d52747087`;
-a differently compressed GitHub archive may not have that checksum.
+The build uses the [shared kernel.org Linux 6.1.178 pin and MT8163 patches](../../../platforms/linux/mt8163/README.md)
+and the exact [Amazon microphone FPGA source archive](FPGA-PROVENANCE.txt).
+It checks the two archive hashes and the extracted FPGA bitstream hash. The
+historical input filename `linux-source.tar.gz` is kept in release receipts;
+its current contents are the kernel.org xz archive.
 
 ```sh
 make biscuit-build
 make biscuit-base
-make biscuit-kernel BISCUIT_KERNEL_SOURCE=/path/to/retained/linux-source.tar.gz
+sh devices/biscuit/packaging/fetch-kernel-inputs.sh build/kernel-inputs
+make biscuit-kernel BISCUIT_KERNEL_SOURCE=build/kernel-inputs/linux-source.tar.gz \
+  BISCUIT_FPGA_SOURCE=build/kernel-inputs/Echo_Dot_src-6.5.7.1-20251024.tar.bz2
 ```
 
 The output directory must not already exist. It retains the patched source,
@@ -543,8 +545,8 @@ go test -race ./...
 make biscuit-check
 ```
 
-The source pin is stable 6.1.178 plus LibreEcho's substantial device/vendor
-patches, not stock mainline. Keep `ARCH_MTK_PROJECT="radar"` as upstream
+The source pin is kernel.org stable 6.1.178 plus checked-in device/vendor
+patches originally brought over from LibreEcho, not stock mainline. Keep `ARCH_MTK_PROJECT="radar"` as upstream
 provenance, not an assertion that the boards are identical. The existing
 release validator must continue rejecting this single-DTB payload.
 
@@ -560,11 +562,10 @@ The RAM-root trial's ephemeral state is intentional, not production update or
 power-loss qualification. Establish USB peripheral role/enumeration on Biscuit;
 this code does not force GPIO35 or claim Radar's USB wiring is equivalent.
 
-The kernel still embeds `i2s_to_spi_v34.bin` and the upstream experimental
-recovered `amzn-fpga-oracle-tail.h`. Firmware grant/preferred-source inventory
-and the tail's provenance/protocol justification remain unresolved. Preserve
-the source snapshot and patches privately; do not publish these binaries as
-a release or treat a newer kernel as removing vendor firmware obligations.
+The kernel embeds `i2s_to_spi_v34.bin` from the original Amazon archive; see
+the [exact bitstream's provenance and redistribution exception](FPGA-PROVENANCE.txt).
+The current recipe does not retain the recovered `amzn-fpga-oracle-tail.h` or
+package stock Wi-Fi/Bluetooth firmware.
 
 Board-specific kernel, DT, boot, routing, privacy-path and ring-current contracts
 remain in `devices/biscuit`. Runtime ALSA, input, mixer and privacy-gate mechanics
@@ -642,6 +643,7 @@ review and qualify the new kernel and pin its matching inputs separately.
 ```sh
 python3 devices/biscuit/packaging/arm64_probe.py \
   --source-archive /path/to/retained/linux-source.tar.gz \
+  --fpga-source /path/to/retained/Echo_Dot_src-6.5.7.1-20251024.tar.bz2 \
   --output .amp/in/orb-backup/biscuit-arm64-kernel
 ```
 

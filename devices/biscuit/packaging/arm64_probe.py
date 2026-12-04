@@ -17,9 +17,14 @@ import sys
 import tarfile
 
 HERE = Path(__file__).resolve().parent
+SHARED = HERE.parents[2] / "platforms/linux/mt8163"
+PIN = json.loads((SHARED / "source.json").read_text())
 
-COMMIT = "5bc811d3cd7091e8d70f9faa0bc12c5cf4e77ae0"
-SOURCE_SHA256 = "2d763595ea9299add581aad7bac95749b82b0705ff9c992ddf1ed16d52747087"
+COMMIT = PIN["commit"]
+SOURCE_SHA256 = PIN["sha256"]
+FPGA_ARCHIVE = "Echo_Dot_src-6.5.7.1-20251024.tar.bz2"
+FPGA_SOURCE_SHA256 = "2f6b7eed8c09cecf7633f01909c6a4085bef691c29ed0d106c75e7b48c7b4721"
+FPGA_SHA256 = "77a558bacdaaf9e343f02f2d74f27a5f2bb2dc8b6d66cc2499b60ed14ef62fe6"
 BUSYBOX_APK_SHA256 = "ee469aee2958feffd7f64dd96655704025ff60af614f77a1d7323dc237c34da2"
 BUSYBOX_SHA256 = "a6bb1e6e349cbdfa690a78cd0017413c5446bdae02ee003ceb682d4ae1a004ff"
 
@@ -27,6 +32,22 @@ BUSYBOX_SHA256 = "a6bb1e6e349cbdfa690a78cd0017413c5446bdae02ee003ceb682d4ae1a004
 def sha(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def copy_fpga(archive, source):
+    if sha(archive) != FPGA_SOURCE_SHA256:
+        raise ValueError("Amazon FPGA source archive SHA-256 mismatch")
+    name = "i2s_to_spi_v34.bin"
+    with tarfile.open(archive) as outer, tarfile.open(fileobj=outer.extractfile("platform.tar"), mode="r|") as platform:
+        for member in platform:
+            if member.name == f"kernel/mediatek/mt8163/3.18_hl/firmware/{name}" and member.isfile():
+                blob = platform.extractfile(member).read()
+                if hashlib.sha256(blob).hexdigest() != FPGA_SHA256:
+                    raise ValueError("unexpected microphone FPGA bitstream")
+                (source / "firmware").mkdir(exist_ok=True)
+                (source / "firmware" / name).write_bytes(blob)
+                return
+    raise ValueError("microphone FPGA bitstream not found")
 
 
 def image_header(image):
@@ -67,6 +88,7 @@ def native_busybox(apk):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-archive", type=Path, required=True)
+    parser.add_argument("--fpga-source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
@@ -76,12 +98,14 @@ def main():
         ["aarch64-linux-gnu-gcc", "-dumpfullversion"], text=True).strip()
     if compiler != "14.2.0":
         parser.error("probe requires AArch64 GCC 14.2.0")
-    patches = ("capture.patch", "arm64-probe.patch", "arm64-connectivity.patch",
-               "playback-sram.patch", "stp-read.patch", "btm-reset-fallback.patch", "btm-recovery-log.patch",
-               "fpga-zero-padding.patch", "le-smp-ready.patch")
-    inputs = {name: sha(HERE / name) for name in
-              ("arm64_probe.py", "arm64-probe.fragment", "arm64-probe.dts",
-               "biscuit.dts", "encore.fragment", *patches)}
+    imported = sorted((HERE / "mt8163").glob("*.patch"))
+    patches = [*imported, *(HERE / name for name in (
+        "capture.patch", "arm64-probe.patch", "arm64-connectivity.patch", "playback-sram.patch",
+        "stp-read.patch", "btm-reset-fallback.patch", "btm-recovery-log.patch", "le-smp-ready.patch"))]
+    tracked = [SHARED / "source.py", SHARED / "source.json", *sorted((SHARED / "patches").glob("*.patch")),
+               *(HERE / name for name in ("arm64_probe.py", "arm64-probe.fragment", "arm64-probe.dts",
+                                          "biscuit.dts", "encore.fragment")), *patches]
+    inputs = {path.relative_to(HERE.parents[2]).as_posix(): sha(path) for path in tracked}
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, ARCH="arm64", CROSS_COMPILE="aarch64-linux-gnu-",
@@ -90,20 +114,8 @@ def main():
                KBUILD_BUILD_TIMESTAMP=datetime.fromtimestamp(
                    1794783774, timezone.utc).strftime("%a %b %d %H:%M:%S UTC %Y"))
     source, out = output / "src", output / "out"
-    with tarfile.open(args.source_archive) as archive:
-        archive.extractall(output / "unpack", filter="data")
-    roots = list((output / "unpack").iterdir())
-    if len(roots) != 1 or not roots[0].is_dir():
-        raise ValueError("unexpected source archive root")
-    roots[0].rename(source)
-    (output / "unpack").rmdir()
-    for name in patches:
-        with (HERE / name).open("rb") as patch:
-            subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=source,
-                           stdin=patch, check=True)
-    # The pinned upstream archive is a build input, not the corresponding
-    # source to redistribute for the zero-padded kernel.
-    (source / "sound/soc/mediatek/mt8163-amzn-spi/amzn-fpga-oracle-tail.h").unlink()
+    subprocess.run([sys.executable, SHARED / "source.py", "prepare", args.source_archive, source, *patches], check=True)
+    copy_fpga(args.fpga_source, source)
     out.mkdir()
     shutil.copyfile(source / "arch/arm/configs/mt8163_arm32_defconfig", out / ".config")
     subprocess.run(["bash", str(source / "scripts/kconfig/merge_config.sh"), "-m",
@@ -139,11 +151,12 @@ def main():
         shutil.copyfile(original, output / name)
     subprocess.run([sys.executable, "-B", str(source / "libreecho/run_contract_tests.py")], check=True)
     header = image_header((output / "Image").read_bytes())
-    if any(sha(HERE / name) != digest for name, digest in inputs.items()):
+    if any(sha(HERE.parents[2] / name) != digest for name, digest in inputs.items()):
         raise ValueError("probe inputs changed during build")
     manifest = {"format": "encore-biscuit-arm64-hardware-probe-v1", "installable": False,
                 "status": "NON_RELEASE_NOT_FOR_FLASHING", "architecture": "aarch64",
                 "source_commit": COMMIT, "source_sha256": SOURCE_SHA256,
+                "fpga_source_sha256": FPGA_SOURCE_SHA256,
                 "compiler": compiler, "inputs": inputs, "image": header,
                 "connectivity_patch_origin": "LibreEcho-mt8163-connectivity c96a44de2474d9f9c086a40156c132ab81772e82",
                 "boot_policy": "single-core; full board drivers; native RAM userspace assembled separately",
