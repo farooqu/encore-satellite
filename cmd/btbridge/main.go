@@ -5,7 +5,7 @@
 // packets both ways through the kernel's virtual HCI driver (/dev/vhci,
 // CONFIG_BT_HCIVHCI). BlueZ then sees hci0 like on any other board.
 //
-//	btbridge [-stp /dev/stpbt] [-vhci /dev/vhci] [-accept-as-peripheral]
+//	btbridge [-stp /dev/stpbt] [-stp-nonblocking] [-vhci /dev/vhci] [-accept-as-peripheral]
 //	btbridge -uart /dev/ttyMT1 -hcd <patch.hcd> [-baud 3000000]   (a Broadcom controller; brcm.go)
 //
 // Each read on either side returns one whole H4 packet (type byte first);
@@ -17,6 +17,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -28,9 +29,11 @@ import (
 )
 
 const vendorPkt = 0xff // HCI_VENDOR_PKT: vhci control packets, never forwarded
+const exitPause = 3 * time.Second
 
 func main() {
 	stpPath := flag.String("stp", "/dev/stpbt", "vendor driver's H4 character device")
+	stpNonblocking := flag.Bool("stp-nonblocking", false, "use Biscuit's nonblocking STP interface so a reset cannot strand a reader")
 	vhciPath := flag.String("vhci", "/dev/vhci", "kernel virtual HCI device")
 	bdaddr := flag.String("bdaddr", "idme", "public address to give the controller first: 12 hex digits, "+
 		"\"idme\" for the factory one from /proc/idme/bt_mac_addr, \"\" to leave the firmware's")
@@ -44,6 +47,10 @@ func main() {
 	peripheral := flag.Bool("accept-as-peripheral", false, "accept incoming connections as peripheral, never "+
 		"asking for a role switch (the Echo Dot, whose controller then cannot authenticate; h4.go acceptAsPeripheral)")
 	flag.Parse()
+	if *uart != "" && *stpNonblocking {
+		fmt.Fprintln(os.Stderr, "btbridge: -stp-nonblocking is only for STP, not -uart")
+		os.Exit(2)
+	}
 
 	if *bdaddr == "idme" {
 		b, err := os.ReadFile("/proc/idme/bt_mac_addr")
@@ -60,14 +67,21 @@ func main() {
 		}
 		stp = fd
 	} else {
-		fd, err := syscall.Open(*stpPath, syscall.O_RDWR, 0)
+		mode := syscall.O_RDWR
+		if *stpNonblocking {
+			mode |= syscall.O_NONBLOCK
+		}
+		fd, err := syscall.Open(*stpPath, mode, 0)
 		if err != nil {
 			die("open %s: %v", *stpPath, err)
 		}
 		stp = fd
 	}
 	if *bdaddr != "" && *uart == "" {
-		if err := setBdaddr(stp, *bdaddr); err != nil {
+		if err := setBdaddr(stp, *bdaddr, *stpNonblocking); err != nil {
+			if *stpNonblocking {
+				die("set factory address: %v", err)
+			}
 			fmt.Fprintf(os.Stderr, "btbridge: set address %s: %v (keeping the controller's own)\n", *bdaddr, err)
 		} else {
 			fmt.Fprintf(os.Stderr, "btbridge: controller address set to %s\n", *bdaddr)
@@ -85,13 +99,26 @@ func main() {
 	fmt.Fprintln(os.Stderr, "btbridge: hci device registered")
 
 	errc := make(chan error, 2)
-	go func() { errc <- vhciToStp(vhci, stp, *peripheral) }()
-	go func() { errc <- stpToVhci(stp, vhci, *maxPage, *p192) }()
-	die("%v", <-errc)
+	go func() { errc <- vhciToStp(vhci, stp, *peripheral, *stpNonblocking) }()
+	go func() { errc <- stpToVhci(stp, vhci, *maxPage, *p192, *stpNonblocking) }()
+	err = <-errc
+	var lost stpTransportLoss
+	if *stpNonblocking && errors.As(err, &lost) {
+		// Biscuit's Bluetooth launcher relays this status to the service owner.
+		fmt.Fprintf(os.Stderr, "btbridge: %v\n", err)
+		time.Sleep(exitPause)
+		os.Exit(75)
+	}
+	die("%v", err)
 }
 
+// Only errors from STP (not VHCI) can report the vendor transport lost.
+type stpTransportLoss struct{ error }
+
+func (e stpTransportLoss) Unwrap() error { return e.error }
+
 // vhciToStp forwards packets the kernel stack sends (vhci reads block), one whole packet per read.
-func vhciToStp(vhci *os.File, stp int, peripheral bool) error {
+func vhciToStp(vhci *os.File, stp int, peripheral, stpNonblocking bool) error {
 	buf := make([]byte, 65536)
 	for {
 		n, err := vhci.Read(buf)
@@ -104,7 +131,10 @@ func vhciToStp(vhci *os.File, stp int, peripheral bool) error {
 		if peripheral && acceptAsPeripheral(buf[:n]) {
 			fmt.Fprintln(os.Stderr, "btbridge: an incoming connection accepted as peripheral")
 		}
-		if err := writeAll(stp, buf[:n]); err != nil {
+		if err := writeAll(stp, buf[:n], stpNonblocking); err != nil {
+			if stpNonblocking && err == syscall.EIO {
+				return stpTransportLoss{fmt.Errorf("stp: write %d bytes: %w", n, err)}
+			}
 			return fmt.Errorf("stp: write %d bytes: %w", n, err)
 		}
 	}
@@ -113,7 +143,7 @@ func vhciToStp(vhci *os.File, stp int, peripheral bool) error {
 // stpToVhci forwards packets from the controller; waits with select when the
 // driver has nothing queued. What a read returns is framed into whole packets
 // first (h4.go): the Echo Dot's driver does not keep packet boundaries.
-func stpToVhci(stp int, vhci *os.File, maxPage int, p192 bool) error {
+func stpToVhci(stp int, vhci *os.File, maxPage int, p192, stpNonblocking bool) error {
 	buf := make([]byte, readSize)
 	var framer h4Framer
 	var runs backoff
@@ -127,6 +157,11 @@ func stpToVhci(stp int, vhci *os.File, maxPage int, p192 bool) error {
 			// Nothing queued, said the other way round: the same as a read of no bytes.
 			wait(stp)
 			continue
+		}
+		if stpNonblocking && err == syscall.EIO {
+			// Biscuit's reset state is cleared only by closing and reopening
+			// /dev/stpbt; retries on this descriptor cannot restore it.
+			return stpTransportLoss{fmt.Errorf("stp: reset or transport loss: %w", err)}
 		}
 		if err != nil {
 			// Not fatal on its own — a driver refusing this read may take the next — but asking again
@@ -207,8 +242,9 @@ func fixSupportedCommands(p []byte) {
 // setBdaddr sends MediaTek's vendor Set_BD_ADDR command (opcode 0xFC1A, six
 // address bytes little-endian) straight to the controller before the kernel
 // stack sees it, so hci0 comes up with the factory address rather than the
-// firmware's default. Waits up to two seconds for the Command Complete.
-func setBdaddr(stp int, hexaddr string) error {
+// firmware's default. With a nonblocking fd, waits up to two seconds for the
+// Command Complete.
+func setBdaddr(stp int, hexaddr string, stpNonblocking bool) error {
 	if len(hexaddr) != 12 {
 		return fmt.Errorf("want 12 hex digits")
 	}
@@ -220,41 +256,47 @@ func setBdaddr(stp int, hexaddr string) error {
 		}
 		cmd = append(cmd, v)
 	}
-	if err := writeAll(stp, cmd); err != nil {
+	if err := writeAll(stp, cmd, stpNonblocking); err != nil {
 		return err
 	}
 	buf := make([]byte, readSize)
+	var framer h4Framer
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		n, err := syscall.Read(stp, buf)
-		if err != nil && err != syscall.EINTR && err != syscall.EAGAIN {
-			return err
+		if err == syscall.EINTR {
+			continue
 		}
-		if n == 0 {
+		if err == syscall.EAGAIN || n == 0 && err == nil {
 			wait(stp)
 			continue
 		}
-		// Command Complete for 0xFC1A: 04 0E len ncmd 1A FC status
-		if n >= 7 && buf[0] == 0x04 && buf[1] == 0x0e && buf[4] == 0x1a && buf[5] == 0xfc {
-			if buf[6] != 0 {
-				return fmt.Errorf("controller status 0x%02x", buf[6])
+		if err != nil {
+			return err
+		}
+		for _, pkt := range framer.feed(buf[:n]) {
+			// Command Complete for 0xFC1A: 04 0E len ncmd 1A FC status
+			if len(pkt) >= 7 && pkt[0] == 0x04 && pkt[1] == 0x0e && pkt[4] == 0x1a && pkt[5] == 0xfc {
+				if pkt[6] != 0 {
+					return fmt.Errorf("controller status 0x%02x", pkt[6])
+				}
+				return nil
 			}
-			return nil
 		}
 	}
 	return fmt.Errorf("no reply")
 }
 
-func writeAll(fd int, b []byte) error {
+func writeAll(fd int, b []byte, stpNonblocking bool) error {
 	full := 0
 	for len(b) > 0 {
 		n, err := syscall.Write(fd, b)
 		if err == syscall.EINTR {
 			continue
 		}
-		// The Dot's driver answers ENOSPC while its transmit queue is full: wait
-		// for it to drain rather than tearing the bridge down (up to a second).
-		if err == syscall.ENOSPC && full < 100 {
+		// A full queue answers ENOSPC, or EAGAIN on Biscuit STP. Give it
+		// up to a second to drain rather than treating it as transport loss.
+		if (err == syscall.ENOSPC || stpNonblocking && err == syscall.EAGAIN) && full < 100 {
 			full++
 			time.Sleep(10 * time.Millisecond)
 			continue
@@ -269,6 +311,6 @@ func writeAll(fd int, b []byte) error {
 
 func die(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "btbridge: "+format+"\n", args...)
-	time.Sleep(3 * time.Second)
+	time.Sleep(exitPause)
 	os.Exit(1)
 }

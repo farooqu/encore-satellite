@@ -240,7 +240,7 @@ type hciConn struct {
 func (c *hciConn) command(op uint16, params []byte, timeout time.Duration) ([]byte, error) {
 	pkt := []byte{0x01, byte(op), byte(op >> 8), byte(len(params))}
 	pkt = append(pkt, params...)
-	if err := writeAll(c.fd, pkt); err != nil {
+	if err := writeAll(c.fd, pkt, false); err != nil {
 		return nil, err
 	}
 	buf := make([]byte, 1024)
