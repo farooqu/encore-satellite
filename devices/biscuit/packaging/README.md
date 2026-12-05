@@ -441,6 +441,48 @@ as an unknown command. For a Dev OTA comparison, record the running revision
 and keep the previous confirmed slot intact. The boot trial does not test
 post-reset Wi-Fi recovery.
 
+On dev.35 a bench reset restored WPA on a new `wlan0` ifindex without IPv4.
+The original bridge stayed in a blocking STP read even after reporting a write
+error, so the adapter could not be reopened. In the follow-up on the same
+build, a RAM-only nonblocking bridge exited and released STP and VHCI after
+one reset. An exclusive Bluetooth reopen, fresh DHCP discovery, and a normal
+Encore restart restored all Home Assistant entities and a real voice turn on
+the same boot. That test recovered services manually.
+
+On Voice PE at [`8ba314e`](https://github.com/OHF-Voice/firmware-voice-incubator/tree/8ba314e68ff4a23b5c08b78fa21926104bbabba2),
+ESPHome owns Wi-Fi, the firmware's Wi-Fi callbacks update the LEDs, and the
+Incubator protocol leaves reconnect to the app after the socket closes. On
+native Biscuit, a combo-chip reset can replace WLAN and invalidate the STP
+transport. The native service coordinator owns Bluetooth, DHCP and Encore.
+The bridge reports STP transport loss through a dedicated exit status.
+Recovery requires release of the old Bluetooth process group, HCI adapter
+and device handles, then WPA association on a replacement WLAN. These are
+device and process signals, not matches on the logs or on a specific firmware
+assert. An ordinary Wi-Fi roam, a bridge exit for a different reason, or an
+unconfirmed OTA trial does not restart the services.
+
+The coordinator stops and reaps the old DHCP and Encore workers before
+starting a fresh Bluetooth stack and DHCP client. It waits for the new D-Bus
+adapter, a lease configured by the new DHCP client and a global IPv4 address
+on the replacement interface. Encore runs the usual BLE validation and
+startup checks; the saved Bluetooth proxy preference and privacy checks are
+unchanged. There is one recovery attempt per incident, with a 60-second limit
+per phase. After a successful recovery, a fresh qualifying incident can start
+another attempt only if at least 60 seconds have passed since the previous
+attempt started. A repeat inside that window records `cooldown result=blocked`
+and parks without queuing a retry. An incomplete attempt is also logged and
+parked; neither case restarts the device.
+
+Qualify the automatic path with the same single bench reset. On the same boot,
+verify the old DHCP process exits before the new client acquires a lease,
+confirm route and gateway reachability, then check Bluetooth readiness, full
+HA entity recovery and an Incubator voice turn. Management alone is not a pass.
+On a dev.35 Biscuit with the coordinator and nonblocking bridge loaded in RAM,
+one bench reset changed the WLAN ifindex from 4 to 5. The coordinator brought
+local services back within 12 seconds of detecting transport loss, without a
+reboot or manual re-arm. All 13 Home Assistant entities returned, the saved
+Bluetooth proxy remained on, and a fresh Incubator voice turn played a reply.
+
 `make biscuit-check` compiles the production recovery worker with host doubles
 that return ordinary diagnostic errors. The test verifies that reset is still
 requested, attribution is logged before collection, and the bounded signature
@@ -477,9 +519,12 @@ The timeline includes association/disconnection and numeric reasons, emitted
 WPA key-negotiation/rekey outcomes, DHCP lease durations, renewal requests,
 hook entry and lease loss, app connection transitions, service exits, radio
 recovery milestones and kernel-fault markers. DHCP hooks report invocation,
-not successful interface configuration. Once a minute a separate observer
-checks association, an IPv4 gateway reply and DHCP process presence, including
-before any failure. An unanswered ping is unconfirmed reachability, not proof
+not successful interface configuration. The separate `service_recovery`
+events record the incident ID within the boot, the phase, outcome and elapsed
+seconds. `local_services result=ok` means local readiness, not that Home
+Assistant or the voice client completed a request. Once a minute a separate
+observer checks association, an IPv4 gateway reply and DHCP process presence,
+including before any failure. An unanswered ping is unconfirmed reachability, not proof
 of disconnection; a present process is not proof of a valid lease. These probes
 do not change association, DHCP ownership or radio-reset policy. Only events
 actually emitted by the current supplicant/firmware can be retained.

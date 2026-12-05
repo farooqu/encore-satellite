@@ -337,6 +337,204 @@ class RuntimeTests(unittest.TestCase):
                 guard.terminate()
             guard.wait(timeout=3)
 
+    def test_native_dhcp_ready_requires_successful_lease_configuration(self):
+        run = self.root / "run"
+        run.mkdir()
+        (run / "native-ab").touch()
+        ready = run / "dhcp-ready"
+        hook = (HERE / "dhcp.sh").read_text().replace("/run/encore", str(run))
+        hook = hook.replace("/etc/resolv.conf", str(self.root / "resolv.conf"))
+        script = self.root / "dhcp-hook"
+        script.write_text(hook)
+        for name, code in {
+            "ifconfig": "exit 0",
+            "route": '[ "$1" = add ] && [ "${FAIL_ROUTE:-0}" = 0 ]',
+        }.items():
+            exe = self.root / name
+            exe.write_text("#!/bin/sh\n" + code + "\n")
+            exe.chmod(0o700)
+        env = {**os.environ, "PATH": f"{self.root}:/usr/bin:/bin", "interface": "wlan0",
+               "ip": "192.0.2.2", "subnet": "255.255.255.0", "router": "192.0.2.1"}
+
+        def invoke(event, **overrides):
+            return subprocess.run([self.bb, "sh", str(script), event],
+                                  capture_output=True, env={**env, **overrides}, timeout=3)
+
+        self.assertEqual(invoke("bound").returncode, 0)
+        self.assertEqual(ready.read_text(), f"{os.getpid()}\n")
+        self.assertNotEqual(invoke("renew", FAIL_ROUTE="1").returncode, 0)
+        self.assertFalse(ready.exists(), "failed route installation left a stale ready marker")
+        self.assertEqual(invoke("bound", router="").returncode, 0, "a local-only lease is valid")
+        self.assertTrue(ready.exists())
+        self.assertEqual(invoke("deconfig").returncode, 0)
+        self.assertFalse(ready.exists())
+
+    def test_bluetooth_launcher_preserves_transport_loss_on_cleanup(self):
+        for directory in ("run/encore", "data/encore", "dev", "var/lib", "etc"):
+            (self.root / directory).mkdir(parents=True)
+        for name in ("run/encore/base-ready", "run/encore/bluetooth-ready", "data/encore/machine-id", "dev/stpbt", "dev/vhci"):
+            (self.root / name).touch()
+        (self.root / "data/encore/bdaddr").write_text("0123456789ab\n")
+        for name, body in {
+            "mountpoint": "exit 0", "dbus-uuidgen": "exit 0", "chown": "exit 0",
+            "dbus-daemon": 'trap "exit 0" TERM; while :; do sleep .05; done',
+            "btbridge": 'test "$1" = -stp-nonblocking || exit 4; exit 75',
+        }.items():
+            command = self.root / name
+            command.write_text("#!/bin/sh\n" + body + "\n")
+            command.chmod(0o700)
+        # Rewrite device paths without rewriting any destination prefixes a
+        # second time. No adapter can become ready in this failure case.
+        source = (HERE / "bluetooth").read_text().replace("/usr/local/bin/btbridge", "btbridge")
+        for path in ("/run/", "/data/", "/var/", "/etc/", "/dev/stpbt", "/dev/vhci"):
+            source = source.replace(path, "$FIXTURE" + path)
+        env = {**os.environ, "PATH": f"{self.root}:/usr/bin:/bin", "FIXTURE": str(self.root)}
+        result = subprocess.run([self.bb, "sh", "-s", "recoverable"], input=source,
+                                text=True, capture_output=True, env=env, timeout=5)
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertFalse((self.root / "run/encore/bluetooth-ready").exists())
+
+    def test_native_recovery_releases_owners_before_starting_a_new_generation(self):
+        self.check_native_recovery(next_incident_after=59)
+
+    def test_native_recovery_accepts_a_later_incident(self):
+        self.check_native_recovery(next_incident_after=60)
+
+    def test_native_recovery_does_not_interrupt_an_ota_trial(self):
+        self.check_native_recovery(next_incident_after=60, ota_trial=True)
+
+    def check_native_recovery(self, next_incident_after, ota_trial=False):
+        run, bin_dir = self.root / "run", self.root / "bin"
+        run.mkdir()
+        bin_dir.mkdir()
+        for name in ("base-ready", "native-ab", "enrollment-ready"):
+            (run / name).write_text("ready\n")
+        base = self.root / "encore-base"
+        base.write_text("encore-biscuit-arm64-starter-v1\n")
+        wlan = self.root / "wlan0"
+        wlan.mkdir()
+        index = wlan / "ifindex"
+        wpa, ipv4, bt_ready, bt_loss, events, flight = (
+            self.root / name for name in ("wpa", "ipv4", "bt-ready", "bt-loss", "events", "flight"))
+        lease = run / "dhcp-ready"
+        hci, fds = self.root / "bluetooth", self.root / "proc/123/fd"
+        hci.mkdir()
+        fds.mkdir(parents=True)
+        held = fds / "3"
+        uptime = self.root / "uptime"
+        uptime.write_text("100.00 0.00\n")
+        index.write_text("3\n")
+        wpa.write_text("wpa_state=COMPLETED\n")
+        for name, body in {
+            "wpa_cli": f'case "$3" in ping) echo PONG;; status) /bin/cat "{wpa}";; esac',
+            "ip": f'test "$2" = addr && test -e "{ipv4}" && echo "    inet 192.0.2.2/24 scope global wlan0"',
+            "bluetooth": f'''test "$1" = recoverable || exit 2
+read -r n < "{index}"
+echo "bt start $n" >> "{events}"
+while [ ! -e "{bt_ready}" ]; do /bin/sleep .05; done
+echo $$ > "{run / 'bluetooth-ready'}"
+while [ ! -e "{bt_loss}.$n" ]; do /bin/sleep .05; done
+rm "{run / 'bluetooth-ready'}"
+exit 75''',
+            "udhcpc": f'''read -r n < "{index}"
+echo $$ > "{self.root / 'udhcpc.pid'}"
+trap 'echo "dhcp stop $n" >> "{events}"; exit 0' TERM
+echo "dhcp start $n" >> "{events}"
+while :; do /bin/sleep .05; done''',
+            "app": f'''read -r n < "{index}"
+echo "app start $n" >> "{events}"
+echo $$ > "{run / 'ready'}"
+trap 'echo "app stop $n" >> "{events}"; exit 0' TERM
+while :; do /bin/sleep .05; done''',
+        }.items():
+            script = bin_dir / name
+            script.write_text("#!/bin/sh\n" + body + "\n")
+            script.chmod(0o700)
+        source = (HERE / "runtime-service").read_text().replace("/bin/busybox.static", self.bb)
+        for old, new in (
+            ("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+             f"export PATH={bin_dir}:/usr/bin:/bin"),
+            ("/run/encore", run), ("/run/udhcpc.pid", self.root / "udhcpc.pid"),
+            ("/etc/encore-base", base), ("/sys/class/net/wlan0", wlan),
+            ("/sys/class/bluetooth", hci), ("/proc/[0-9]*/fd", self.root / "proc/[0-9]*/fd"),
+            ("/proc/uptime", uptime),
+            ("> /dev/kmsg", f'>> "{flight}"'),
+            ("/usr/local/sbin/encore-bluetooth", bin_dir / "bluetooth"),
+            ("/usr/local/sbin/encore-run", bin_dir / "app"),
+        ):
+            source = source.replace(old, str(new))
+        script = self.root / "service"
+        script.write_text(source)
+        with (self.root / "supervisor.log").open("wb") as output:
+            guard = subprocess.Popen([self.bb, "sh", str(script), "recovery"], stdout=output, stderr=output)
+            try:
+                # An enrolled boot can already have a DHCP owner while BlueZ is still starting.
+                eventually(lambda: events.exists() and "dhcp start 3\n" in events.read_text())
+                time.sleep(1.1)  # Give the coordinator a poll to record a premature app exit.
+                self.assertFalse((run / "services/app/exit-status").exists())
+                self.assertNotIn("app start 3\n", events.read_text())
+                bt_ready.touch()
+                eventually(lambda: events.exists() and "app start 3\n" in events.read_text())
+                wpa.write_text("wpa_state=SCANNING\n")
+                bt_ready.unlink()
+                held.symlink_to("/dev/stpbt")
+                (hci / "hci0").mkdir()
+                index.write_text("4\n")
+                time.sleep(1.1)  # Even if wlan0 is replaced, a live bridge is left alone.
+                self.assertFalse(flight.exists())
+                self.assertNotIn("start 4", events.read_text())
+                Path(f"{bt_loss}.3").touch()
+                eventually(lambda: flight.exists() and "step=bluetooth_release result=started" in flight.read_text())
+                (hci / "hci0").rmdir()
+                time.sleep(1.1)  # Even after hci0 goes away, an old FD blocks reopening.
+                self.assertNotIn("step=bluetooth_release result=ok", flight.read_text())
+                self.assertNotIn("start 4", events.read_text())
+                held.unlink()
+                eventually(lambda: "step=wlan_reassociate result=started" in flight.read_text())
+                self.assertNotIn("stop 3", events.read_text())
+                wpa.write_text("wpa_state=COMPLETED\n")
+                eventually(lambda: "bt start 4\n" in events.read_text() and "dhcp start 4\n" in events.read_text())
+                order = events.read_text().splitlines()
+                for old in ("app stop 3", "dhcp stop 3"):
+                    for new in ("bt start 4", "dhcp start 4"):
+                        self.assertLess(order.index(old), order.index(new))
+                ipv4.touch()
+                dhcp_pid = (self.root / "udhcpc.pid").read_text()
+                lease.write_text(dhcp_pid)
+                time.sleep(1.1)
+                self.assertNotIn("app start 4", events.read_text())
+                lease.write_text("1\n")  # stale owner, even with a global address
+                bt_ready.touch()
+                eventually(lambda: "step=dhcp_acquire result=started" in flight.read_text())
+                self.assertNotIn("app start 4", events.read_text())
+                lease.write_text(dhcp_pid)
+                eventually(lambda: "step=local_services result=ok" in flight.read_text())
+                self.assertEqual(events.read_text().count("app start 4\n"), 1)
+                self.assertIn("id=1 step=app_start result=ok elapsed_s=", flight.read_text())
+
+                if ota_trial:
+                    (run / "native-watchdog-armed").touch()
+                uptime.write_text(f"{100 + next_incident_after}.00 0.00\n")
+                index.write_text("5\n")
+                Path(f"{bt_loss}.4").touch()
+                if not ota_trial and next_incident_after == 60:
+                    eventually(lambda: "bt start 5\n" in events.read_text())
+                    self.assertIn("id=2 step=workers_stop result=ok", flight.read_text())
+                    return
+                eventually(lambda: "id=2 step=local_services result=blocked" in flight.read_text())
+                self.assertNotIn("id=2 step=bluetooth_release", flight.read_text())
+                if ota_trial:
+                    (run / "native-watchdog-armed").unlink()
+                else:
+                    self.assertIn("id=2 step=cooldown result=blocked", flight.read_text())
+                    uptime.write_text("161.00 0.00\n")
+                time.sleep(1.1)  # Do not replay a rejected incident after the guard clears.
+                self.assertNotIn("start 5", events.read_text())
+            finally:
+                if guard.poll() is None:
+                    guard.terminate()
+                guard.wait(timeout=3)
+
     def test_stubborn_peripheral_does_not_hold_service_guard_shutdown(self):
         runner = self.root / "wmtup"
         runner.write_text("#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 1; done\n")

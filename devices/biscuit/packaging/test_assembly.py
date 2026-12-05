@@ -418,7 +418,7 @@ class RootfsTests(unittest.TestCase):
         struct.pack_into("<I", elf, 64, 1)
         tools = ("bin/busybox.static", "usr/local/bin/wmtup", "usr/local/bin/btbridge",
                  "sbin/wpa_supplicant", "sbin/wpa_cli", "lib/apk/db/installed", "usr/bin/dbus-daemon",
-                 "usr/bin/dbus-uuidgen", "usr/lib/bluetooth/bluetoothd",
+                 "usr/bin/dbus-uuidgen", "usr/bin/dbus-send", "usr/lib/bluetooth/bluetoothd",
                  "usr/bin/flock", "usr/sbin/iptables-legacy", "usr/sbin/ip6tables-legacy",
                  "usr/sbin/iptables-legacy-restore", "usr/sbin/ip6tables-legacy-restore")
         old = ("usr/local/sbin/slotctl", "usr/local/sbin/encore-recovery", "usr/local/sbin/encore-health", "etc/encore-package.json")
@@ -460,8 +460,11 @@ class RootfsTests(unittest.TestCase):
         packed = starter_build.starter_rootfs(archive.getvalue(), {})
         with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as t:
             entries = t.extractfile("etc/inittab").read().splitlines()
-            for service in (b"time-sync", b"diagnostics"):
+            for service in (b"time-sync", b"diagnostics", b"recovery"):
                 self.assertIn(b"::respawn:/usr/local/sbin/runtime-service " + service, entries)
+            for service in (b"dhcp", b"bluetooth", b"app"):
+                self.assertNotIn(b"::respawn:/usr/local/sbin/runtime-service " + service, entries)
+            self.assertEqual(t.extractfile("usr/local/sbin/encore-bluetooth").read(), rootfs.arm64_bluetooth())
             self.assertEqual(t.extractfile("usr/local/sbin/usb-rescue").read(), (HERE / "usb-rescue").read_bytes())
             self.assertTrue(set(obsolete).isdisjoint(t.getnames()))
 

@@ -1,7 +1,8 @@
 #!/bin/sh
-# One exclusive vendor H4 owner. BusyBox init respawns the whole base if it dies.
+# One exclusive vendor H4 owner. The native supervisor alone can reopen it.
 set -eu
 umask 077
+[ "${1:-}" != recoverable ] || set -- -stp-nonblocking
 while [ ! -e /run/encore/base-ready ]; do sleep 1; done
 rm -f /run/encore/bluetooth-ready
 test -e /dev/stpbt
@@ -41,19 +42,38 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 dbus-daemon --system --nofork --nopidfile > /run/dbus.log 2>&1 &
 pids="$!"
-/usr/local/bin/btbridge -bdaddr "$address" -max-feature-page 1 -accept-as-peripheral > /run/btbridge.log 2>&1 &
-pids="$pids $!"
+/usr/local/bin/btbridge "$@" -bdaddr "$address" -max-feature-page 1 -accept-as-peripheral > /run/btbridge.log 2>&1 &
+bridge=$!
+pids="$pids $bridge"
+check_workers() {
+  if ! kill -0 "$bridge" 2>/dev/null; then
+    # Only a running bridge's STP transport-loss status requests recovery.
+    wait "$bridge" || exit "$?"
+    exit 1
+  fi
+  for pid in $pids; do kill -0 "$pid" 2>/dev/null || exit 1; done
+}
 i=0
 while [ ! -S /run/dbus/system_bus_socket ] || [ ! -d /sys/class/bluetooth/hci0 ]; do
+  check_workers
   i=$((i+1)); [ "$i" -lt 30 ] || exit 1
   sleep 1
 done
 /usr/lib/bluetooth/bluetoothd --nodetach --experimental --noplugin=input,hog,network,sap > /run/bluez.log 2>&1 &
 pids="$pids $!"
+if [ "${1:-}" = -stp-nonblocking ]; then
+  i=0
+  until dbus-send --system --print-reply --reply-timeout=1000 --dest=org.bluez \
+    /org/bluez/hci0 org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 string:Address >/dev/null 2>&1; do
+    check_workers
+    i=$((i+1)); [ "$i" -lt 15 ] || exit 1
+    sleep 1
+  done
+fi
 # Runtime's bounded BlueZ Validate probe, not this marker, establishes BLE
 # startup readiness (scanner, central, Improv registration and advertising).
 echo "$$" > /run/encore/bluetooth-ready
 while :; do
-  for pid in $pids; do kill -0 "$pid" || exit 1; done
+  check_workers
   sleep 1
 done

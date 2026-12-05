@@ -44,7 +44,7 @@ def rootfs_archive(base, kernel_record):
             if str(parent) in entries and not entries[str(parent)][0].isdir():
                 raise ValueError("non-directory archive parent: " + str(parent))
     for name in ("sbin/wpa_supplicant", "sbin/wpa_cli", "lib/apk/db/installed",
-                 "usr/bin/dbus-daemon", "usr/bin/dbus-uuidgen", "usr/lib/bluetooth/bluetoothd",
+                 "usr/bin/dbus-daemon", "usr/bin/dbus-uuidgen", "usr/bin/dbus-send", "usr/lib/bluetooth/bluetoothd",
                  "usr/bin/flock",
                  "usr/sbin/iptables-legacy", "usr/sbin/ip6tables-legacy",
                  "usr/sbin/iptables-legacy-restore", "usr/sbin/ip6tables-legacy-restore"):

@@ -10,12 +10,18 @@ bound|renew|deconfig|nak|leasefail)
   ;;
 esac
 case "$1" in
-deconfig) ifconfig "$interface" 0.0.0.0;;
+deconfig)
+  [ ! -f /run/encore/native-ab ] || rm -f /run/encore/dhcp-ready
+  ifconfig "$interface" 0.0.0.0;;
 bound|renew)
+  [ ! -f /run/encore/native-ab ] || rm -f /run/encore/dhcp-ready
   ifconfig "$interface" "$ip" netmask "$subnet"
   while route del default dev "$interface" 2>/dev/null; do :; done
   [ -z "${router:-}" ] || route add default gw "${router%% *}" dev "$interface"
   : > /etc/resolv.conf
   for server in ${dns:-}; do echo "nameserver $server" >> /etc/resolv.conf; done
+  # udhcpc runs the hook as its child. Only report a lease after the
+  # requested address, routes (if supplied) and resolvers were installed.
+  [ ! -f /run/encore/native-ab ] || printf '%s\n' "$PPID" > /run/encore/dhcp-ready
   ;;
 esac

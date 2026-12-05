@@ -224,6 +224,8 @@ func TestFlightTimelineRedactsServiceData(t *testing.T) {
 	}
 	for _, line := range []string{
 		"14,1,2,-;encore flight: wifi_associated password=secret",
+		"14,1,2,-;encore flight: service_recovery id=2 step=app_start result=ok elapsed_s=6 token=private",
+		"14,1,2,-;encore flight: service_recovery id=2 step=voice_turn result=ok elapsed_s=6",
 		"6,1,2,-;encore flight: app_connected=false",
 		"14,1,2,-;encore radio: reset_result=0",
 		"6,1,2,-;encore radio: wlan_reset_begin ifindex=13 private",
@@ -234,11 +236,13 @@ func TestFlightTimelineRedactsServiceData(t *testing.T) {
 		}
 	}
 	for input, want := range map[string]string{
-		"6,4,5,-;encore radio: host_assert_state enabled=1 driver=4 reason=37": "kmsg_seq=4 kmsg_us=5 radio host_assert_state enabled=1 driver=4 reason=37",
-		"6,4,5,-;encore radio: wlan_reset_end success=1 queued=0":              "kmsg_seq=4 kmsg_us=5 radio wlan_reset_end success=1 queued=0",
-		"6,4,5,-;encore radio: wlan_probe_result=-5":                           "kmsg_seq=4 kmsg_us=5 radio wlan_probe_result=-5",
-		"6,4,5,-;[CONNSYS]core dump start ..":                                  "kmsg_seq=4 kmsg_us=5 radio firmware_dump_start legacy=1",
-		"0,4,5,-;Internal error: Oops with private register values":            "kmsg_seq=4 kmsg_us=5 kernel_fault",
+		"14,4,5,-;encore flight: service_recovery id=2 step=app_start result=ok elapsed_s=6":     "kmsg_seq=4 kmsg_us=5 service_recovery id=2 step=app_start result=ok elapsed_s=6",
+		"14,4,5,-;encore flight: service_recovery id=2 step=cooldown result=blocked elapsed_s=0": "kmsg_seq=4 kmsg_us=5 service_recovery id=2 step=cooldown result=blocked elapsed_s=0",
+		"6,4,5,-;encore radio: host_assert_state enabled=1 driver=4 reason=37":                   "kmsg_seq=4 kmsg_us=5 radio host_assert_state enabled=1 driver=4 reason=37",
+		"6,4,5,-;encore radio: wlan_reset_end success=1 queued=0":                                "kmsg_seq=4 kmsg_us=5 radio wlan_reset_end success=1 queued=0",
+		"6,4,5,-;encore radio: wlan_probe_result=-5":                                             "kmsg_seq=4 kmsg_us=5 radio wlan_probe_result=-5",
+		"6,4,5,-;[CONNSYS]core dump start ..":                                                    "kmsg_seq=4 kmsg_us=5 radio firmware_dump_start legacy=1",
+		"0,4,5,-;Internal error: Oops with private register values":                              "kmsg_seq=4 kmsg_us=5 kernel_fault",
 	} {
 		if got := flightKernelEvent([]byte(input)); got != want {
 			t.Fatalf("kernel summary = %q, want %q", got, want)

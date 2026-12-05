@@ -21,6 +21,7 @@ import (
 var flightEventPattern = regexp.MustCompile(`^(wifi_(associated|disconnected|key_negotiated|rekey_failed|auth_rejected|association_rejected)( reason=[0-9]{1,5})?( local=[01])?|wifi_rebind_failed|dhcp_(bound|renew|deconfig|nak|leasefail|lease_lost|renew_requested|lease_acquired|bind_failed)( lease_s=[0-9]{1,10})?|app_connected=(true|false))$`)
 var flightReasonPattern = regexp.MustCompile(`(?:^| )reason=([0-9]{1,5})(?: |$)`)
 var flightLeasePattern = regexp.MustCompile(`(?:lease time |lease_s=)([0-9]{1,10})(?: |$)`)
+var flightRecoveryPattern = regexp.MustCompile(`^service_recovery id=[0-9]{1,10} step=(stp_transport_loss|bluetooth_release|wlan_reassociate|workers_stop|bluetooth_start|dhcp_acquire|app_start|cooldown|local_services) result=(started|ok|timed_out|blocked) elapsed_s=[0-9]{1,10}$`)
 
 func flightServiceEvent(source, line string) string {
 	switch source {
@@ -95,7 +96,7 @@ func flightKernelEvent(line []byte) string {
 	event := ""
 	if fields[0] == "14" && strings.HasPrefix(text, "encore flight: ") {
 		candidate := strings.TrimPrefix(text, "encore flight: ")
-		if flightEventPattern.MatchString(candidate) {
+		if flightEventPattern.MatchString(candidate) || flightRecoveryPattern.MatchString(candidate) {
 			event = candidate
 		}
 	} else if fields[0] == "6" && strings.HasPrefix(text, "encore radio: ") {
@@ -139,6 +140,7 @@ func flightIncident(text string) string {
 func criticalBootEvent(text string) bool {
 	return flightIncident(text) != "" || strings.Contains(text, "encore radio:") ||
 		strings.Contains(text, " radio ") || strings.HasPrefix(text, "recorder ") ||
+		strings.Contains(text, " service_recovery id=") ||
 		strings.Contains(text, "reset_result=") || strings.Contains(text, "exited status=") ||
 		strings.Contains(text, "CTRL-EVENT-DISCONNECTED") || strings.Contains(text, "can't bind to interface")
 }

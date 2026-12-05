@@ -61,7 +61,7 @@ def starter_rootfs(base, binaries, version=None, ca=None, *, locked=False, sends
         files["etc/encore-display-version"] = ((display + "\n").encode(), 0o644)
     if locked:
         files["sbin/init"] = ((HERE / "arm64-probe-init").read_bytes(), 0o755)
-        files["usr/local/sbin/encore-bluetooth"] = (arm64_bluetooth(), 0o755)
+    files["usr/local/sbin/encore-bluetooth"] = (arm64_bluetooth(), 0o755)
     for source, target in (("runtime-service", "runtime-service"), ("stock-firmware", "encore-stock-firmware"),
                            ("usb-rescue", "usb-rescue"), ("run", "encore-run"),
                            ("slotctl", "slotctl"), ("health", "encore-health"),
@@ -84,7 +84,7 @@ fi''')
                               '/usr/local/sbin/encore-stock-firmware load\nfw=/run/encore/firmware')
     files["etc/encore/boot.sh"] = ((startup + "touch /run/encore/base-ready\n").encode(), 0o755)
     inittab = "::respawn:/usr/local/sbin/usb-rescue\n"
-    for service in ("base", "radio", "wifi", "dhcp", "time-sync", "bluetooth", "network", "enrollment", "app", "health", "diagnostics"):
+    for service in ("base", "radio", "wifi", "time-sync", "recovery", "network", "enrollment", "health", "diagnostics"):
         inittab += f"::respawn:/usr/local/sbin/runtime-service {service}\n"
     files["etc/inittab"] = (inittab.encode(), 0o644)
     # Drop the private diagnostic overlay, including any old ARMv7 companion;
