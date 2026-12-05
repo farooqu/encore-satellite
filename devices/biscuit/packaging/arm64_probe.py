@@ -101,7 +101,8 @@ def main():
     imported = sorted((HERE / "mt8163").glob("*.patch"))
     patches = [*imported, *(HERE / name for name in (
         "capture.patch", "arm64-probe.patch", "arm64-connectivity.patch", "playback-sram.patch",
-        "stp-read.patch", "btm-reset-fallback.patch", "btm-recovery-log.patch", "le-smp-ready.patch"))]
+        "stp-read.patch", "btm-reset-fallback.patch", "btm-recovery-log.patch", "wmt-reset-callbacks.patch",
+        "le-smp-ready.patch"))]
     tracked = [SHARED / "source.py", SHARED / "source.json", *sorted((SHARED / "patches").glob("*.patch")),
                *(HERE / name for name in ("arm64_probe.py", "arm64-probe.fragment", "arm64-probe.dts",
                                           "biscuit.dts", "encore.fragment")), *patches]

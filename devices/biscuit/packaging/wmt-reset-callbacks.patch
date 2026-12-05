@@ -1,0 +1,98 @@
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/wmt_lib.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/wmt_lib.c
+@@ -81,6 +81,11 @@
+ static UINT8 g_cpupcr_buf[WMT_STP_CPUPCR_BUF_SIZE] = { 0 };
+ 
+ static UINT32 g_quick_sleep_ctrl = 1;
++
++/* Built-in drivers register before the first /dev/stpwmt open initializes
++ * gDevWmt. Keep registrations outside that transient WMT state.
++ */
++static PF_WMT_CB wmt_reset_callbacks[WMTDRV_TYPE_WIFI + 1];
+ /*******************************************************************************
+ *                            P U B L I C   D A T A
+ ********************************************************************************
+@@ -221,10 +226,6 @@
+ 	/* initialize stp resources */
+ 	osal_event_init(&pDevWmt->rWmtRxWq);
+ 
+-	/*function driver callback */
+-	for (i = 0; i < WMTDRV_TYPE_WIFI; i++)
+-		pDevWmt->rFdrvCb.fDrvRst[i] = NULL;
+-
+ 	pDevWmt->hw_ver = WMTHWVER_MAX;
+ 	WMT_INFO_FUNC("***********Init, hw->ver = %x\n", pDevWmt->hw_ver);
+ 
+@@ -1436,7 +1437,6 @@
+ {
+ 
+ 	INT32 i = 0;
+-	P_DEV_WMT pDevWmt = &gDevWmt;
+ 	PUINT8 drv_name[] = {
+ 		"DRV_TYPE_BT",
+ 		"DRV_TYPE_FM",
+@@ -1445,12 +1445,10 @@
+ 	};
+ 
+ 	for (i = 0; i <= WMTDRV_TYPE_WIFI; i++) {
+-		/* <1> check if reset callback is registered */
+-		if (pDevWmt->rFdrvCb.fDrvRst[i]) {
+-			/* <2> send the msg to this subfucntion */
+-			/*src, dst, msg_type, msg_data, msg_size */
+-			pDevWmt->rFdrvCb.fDrvRst[i] (WMTDRV_TYPE_WMT, i, WMTMSG_TYPE_RESET, &msg,
+-						     sizeof(ENUM_WMTRSTMSG_TYPE_T));
++		PF_WMT_CB callback = READ_ONCE(wmt_reset_callbacks[i]);
++
++		if (callback) {
++			callback(WMTDRV_TYPE_WMT, i, WMTMSG_TYPE_RESET, &msg, sizeof(msg));
+ 			WMT_INFO_FUNC("type = %s, msg sent\n", drv_name[i]);
+ 		} else {
+ 			WMT_DBG_FUNC("type = %s, unregistered\n", drv_name[i]);
+@@ -1733,11 +1731,10 @@
+ {
+ 
+ 	MTK_WCN_BOOL bRet = MTK_WCN_BOOL_FALSE;
+-	P_DEV_WMT pWmtDev = &gDevWmt;
+ 
+ 	if (eType >= 0 && eType <= WMTDRV_TYPE_WIFI) {
+ 		WMT_DBG_FUNC("reg ok!\n");
+-		pWmtDev->rFdrvCb.fDrvRst[eType] = pCb;
++		WRITE_ONCE(wmt_reset_callbacks[eType], pCb);
+ 		bRet = MTK_WCN_BOOL_TRUE;
+ 	} else {
+ 		WMT_WARN_FUNC("reg fail!\n");
+@@ -1749,11 +1746,10 @@
+ MTK_WCN_BOOL wmt_lib_msgcb_unreg(ENUM_WMTDRV_TYPE_T eType)
+ {
+ 	MTK_WCN_BOOL bRet = MTK_WCN_BOOL_FALSE;
+-	P_DEV_WMT pWmtDev = &gDevWmt;
+ 
+ 	if (eType >= 0 && eType <= WMTDRV_TYPE_WIFI) {
+ 		WMT_DBG_FUNC("unreg ok!\n");
+-		pWmtDev->rFdrvCb.fDrvRst[eType] = NULL;
++		WRITE_ONCE(wmt_reset_callbacks[eType], NULL);
+ 		bRet = MTK_WCN_BOOL_TRUE;
+ 	} else {
+ 		WMT_WARN_FUNC("unreg fail!\n");
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/include/wmt_lib.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/core/include/wmt_lib.h
+@@ -123,10 +123,6 @@
+ } ENUM_WMTRSTSRC_TYPE_T, *P_ENUM_WMTRSTSRC_TYPE_T;
+ 
+ typedef struct {
+-	PF_WMT_CB fDrvRst[4];
+-} WMT_FDRV_CB, *P_WMT_FDRV_CB;
+-
+-typedef struct {
+ 	UINT32 dowloadSeq;
+ 	UINT8 addRess[4];
+ 	UINT8 patchName[256];
+@@ -148,8 +144,6 @@
+ 	/* STP context information */
+ 	/* wait_queue_head_t rWmtRxWq; */
+ 	OSAL_EVENT rWmtRxWq;	/* STP Rx wait queue */
+-	/* WMT_STP_FUNC rStpFunc; */
+-	WMT_FDRV_CB rFdrvCb;	/* STP functions */
+ 
+ 	/* WMT Configurations */
+ 	WMT_HIF_CONF rWmtHifConf;

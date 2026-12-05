@@ -421,6 +421,26 @@ probe, ifindex and supplicant sequence against AP association and traffic under
 the same boot ID. Use a rebuilt kernel and matching recorder; old logs cannot
 recover these missing observations.
 
+`-wmtcb1` keeps reset callback registrations outside WMT's transient state.
+The built-in WLAN driver registers during kernel init, before the first
+`/dev/stpwmt` open clears `gDevWmt`. On `diag3`, a whole-chip reset could
+therefore remove `wlan0` and dispatch `RESET_END` successfully without queuing
+WLAN restart work. The controlled baseline on dev.31 reproduced this without
+a firmware assert. The first Wi-Fi bring-up uses a separate power-on request,
+so successful cold-boot association does not cover the reset path.
+
+For a private hardware comparison, keep the installed userspace and radio
+firmware unchanged and repeat the same single whole-chip test over USB. Check
+that the boot ID stays the same and the trace shows WLAN `RESET_END`, restart,
+function-on and a successful probe. Then verify association, DHCP and gateway
+reachability, and reconnects from Home Assistant and Voice Incubator. A kernel
+probe alone does not show that the supplicant, DHCP or app recovered. This
+change does not address the underlying radio firmware assert. The bedroom
+Biscuit's bootloader accepted the image download but rejected `fastboot boot`
+as an unknown command. For a Dev OTA comparison, record the running revision
+and keep the previous confirmed slot intact. The boot trial does not test
+post-reset Wi-Fi recovery.
+
 `make biscuit-check` compiles the production recovery worker with host doubles
 that return ordinary diagnostic errors. The test verifies that reset is still
 requested, attribution is logged before collection, and the bounded signature
