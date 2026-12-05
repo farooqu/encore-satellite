@@ -117,6 +117,64 @@ The filter keeps subtracting while listening but freezes learning during tentati
 and listening phases; this is not a general double-talk detector. Capture loss,
 privacy denial and delivery errors invalidate filter history and weights.
 
+With a compatible Voice Incubator, Biscuit advertises `reply_abort` for
+same-call agent conversations. It retains in-call capture when the server
+aborts an individual reply and acknowledges the tagged abort only after the
+PCM mixer has purged queued playback, including any hardware-buffered voice
+frames. This is an optional extension: Voice PE firmware at [`ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/components/voice_incubator/voice_incubator.cpp)
+uses untagged playback and drain; button or armed spoken Stop cancels the
+whole call and discards playback. Encore keeps that explicit Stop behavior,
+and mute still cancels the call. Using whole-call cancellation for ordinary
+barge-in would instead cut capture and lose the start of the next utterance.
+`TestReplyAbortDuringWriteAndDrain` exercises native frames with a fake sink;
+`TestWaitPlaybackPurgeThroughDMADrop` holds a simulated hardware drop to check
+that purge only completes afterward. Neither measures echo rejection,
+first-word retention, audible cutoff, nor physical Stop/mute timing.
+
+#### Realtime rollout and rollback
+
+The paired changes are Encore's [`0fb9f816`](https://github.com/farooqu/encore-satellite/commit/0fb9f816034571824e3354f746231806219f6774)
+(`contrib/realtime-reply-abort`, plus the Encore integration fixes) and the
+Voice Incubator fork's main merge [`c8905946`](https://github.com/farooqu/voice-incubator/commit/c8905946180a5e4ea573a344fde04ac1058d4e1a).
+Record the final Encore landing SHA in the release record; if this change
+lands rebased or squashed, revert the landed commit containing it, not the
+original branch SHA. If landed in pieces, revert the integration fixes and
+feature together without reverting unrelated Biscuit updates.
+
+| VI app | Encore satellite | Behavior on a fresh connection |
+| --- | --- | --- |
+| Earlier or reverted | Realtime-capable | Extra `HELLO` field is ignored; untagged PCM and legacy drain. |
+| Realtime-capable | Earlier or reverted | No `reply_abort` in `HELLO`; untagged PCM and legacy drain. |
+| Realtime-capable, `VI_REALTIME_TTS` unset | Realtime-capable | Turn-based voice; no tagged replies. |
+| Realtime-capable, eligible streaming TTS and fresh in-call AEC | Realtime-capable | Tagged replies for eligible wake-initiated agent calls. No untagged fallback mid-reply if a purge cannot be confirmed: the connection closes. |
+
+A green landing on Encore main can advance the Biscuit Dev feed. Decide
+whether to allow that or use a review candidate before landing; see the
+[release policy](../../release/publishing.md). Keep `VI_REALTIME_TTS` unset
+for the first compatible Encore rollout. Verify legacy wake, playback/drain,
+follow-up, and Stop/mute before separately approving a realtime pilot.
+Enabling the variable is a VI service setting, not a per-satellite switch;
+it still requires compatible STT/TTS and an eligible call. Use physical
+Biscuit to check audible cutoff, first-word retention, false interruption
+and Stop/mute before wider rollout.
+
+To undo the feature, coordinate **both** reverts. If enabled, unset
+`VI_REALTIME_TTS` and restart VI in a maintenance window so no in-flight
+tagged session survives the switch; verify turn-based calls. Revert the
+landed Encore feature and integration fixes, and revert the VI merge with
+`git revert -m 1 c8905946180a5e4ea573a344fde04ac1058d4e1a` on VI fork main.
+Rebuild and verify both release artifacts from the reverted source: a signed
+Biscuit runtime image with a higher revision and signed `core_version` if
+Encore shipped, and the VI image with a verified running digest and healthy
+HA connection. If Encore never shipped, keep the candidate out of the release;
+deployed Biscuit needs no downgrade.
+Deploy the rebuilt VI image rather than permanently pinning an old image.
+The mixed-version window is supported via the fresh-connection behavior
+above; reverting VI restores its earlier turn-based behavior, not any new
+follow-up behavior from that merge. No HA, Wyoming or Ollama rollback is needed.
+
+#### Live monitoring and intercom
+
 Incubator live listening uses `monitor` (`0x0A`); Enroll Voice and Teach Wake
 Word use `monitor_aec` (`0x0C`). Both use the same processed stream, only in
 response to an idle-session request from the existing trusted Incubator peer.

@@ -82,6 +82,35 @@ func fixture(t *testing.T) (*session.Engine, *link, *player, uint64) {
 	return e, l, p, g
 }
 
+func TestReplyBeginDoesNotPreemptCallCancellation(t *testing.T) {
+	for _, action := range []string{"stop", "mute"} {
+		t.Run(action, func(t *testing.T) {
+			e, peer, speaker, generation := fixture(t)
+			if err := e.StartManual(); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Handle(generation, session.Event{Kind: "listening"}); err != nil {
+				t.Fatal(err)
+			}
+			if action == "mute" {
+				e.SetMuted(true)
+			} else if err := e.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			// The peer can already have sent BEGIN before the writer delivers CALL_END.
+			if err := e.BeginReply(generation, 41); err != nil {
+				t.Fatalf("late BEGIN would close the link before CALL_END: %v", err)
+			}
+			if err := e.ReplyOutput(generation, 41, audio.SampleRate, []int16{73}); err != nil {
+				t.Fatal(err)
+			}
+			if peer.closed || speaker.writes != 0 || len(peer.commands) != 2 || peer.commands[1].Kind != "cancel" {
+				t.Fatalf("want cancellation queued on open link with no playback; closed=%v writes=%d commands=%v", peer.closed, speaker.writes, peer.commands)
+			}
+		})
+	}
+}
+
 func TestRemoteCaptureFollowsExactIndicator(t *testing.T) {
 	e, peer, _, generation := fixture(t)
 	old, err := e.SetMonitor(generation, true, false, 1)

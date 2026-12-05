@@ -205,6 +205,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	monitorAEC := s.CallAEC && s.MonitorAEC
 	monitor := s.Monitor || monitorAEC
 	playback48k := s.Engine.Supports48k()
+	replyAbort := s.CallAEC && s.Engine.SupportsReplyAbort()
 	hello := map[string]any{
 		"protocol": 2, "name": s.Name, "mac": s.MAC, "model": "encore-core", "firmware": s.Version,
 		"sample_rate": audio.SampleRate, "channels": 1, "bits_per_sample": 16,
@@ -229,6 +230,9 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	}
 	if s.CallAEC {
 		hello["aec_lead_samples"] = 0 // one capture path, no relative pipeline delay
+	}
+	if replyAbort {
+		hello["reply_abort"] = true
 	}
 	if models != nil {
 		hello["wake_format"], hello["model_slots"] = "mixednet", modelSlots
@@ -296,7 +300,12 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 				}
 				return io.EOF
 			case "drained":
+				if c.ReplyID != 0 {
+					return write(0x0D, binary.BigEndian.AppendUint32(nil, c.ReplyID))
+				}
 				return send(0x06, map[string]any{})
+			case "flushed":
+				return write(0x0E, binary.BigEndian.AppendUint32(nil, c.ReplyID))
 			case "announcing", "announced", "intercom_end":
 				return send(0x09, map[string]string{"type": c.Kind})
 			case "monitor_result":
@@ -335,6 +344,40 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 			<-relayDone
 		}()
 	}
+	// Reply writes and drain cannot block the reader that receives their abort.
+	// Overflow fails closed rather than dropping samples or hiding an abort.
+	type replyBlock struct {
+		id   uint32
+		rate int
+		pcm  []int16 // nil marks end
+	}
+	var replies chan replyBlock
+	if replyAbort {
+		replies = make(chan replyBlock, 16)
+		replyDone := make(chan struct{})
+		go func() {
+			defer close(replyDone)
+			for block := range replies {
+				var err error
+				if block.pcm == nil {
+					err = s.Engine.EndReply(generation, block.id)
+				} else {
+					err = s.Engine.ReplyOutput(generation, block.id, block.rate, block.pcm)
+				}
+				if err != nil {
+					_ = l.Close()
+					return
+				}
+			}
+		}()
+		defer func() {
+			s.Engine.Disconnect(generation, "connection_closed")
+			close(replies)
+			<-replyDone
+		}()
+	}
+	var lastReply uint32
+	var replyEnded bool
 	outputRate := audio.SampleRate
 	outputRateLocked := false
 	for {
@@ -343,6 +386,52 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 			return err
 		}
 		switch kind {
+		case 0x16, 0x17, 0x18, 0x19: // reply begin, PCM, end, abort
+			if !replyAbort || len(data) < 4 || (kind != 0x17 && len(data) != 4) {
+				return errors.New("incubator: invalid reply frame")
+			}
+			id := binary.BigEndian.Uint32(data)
+			if kind == 0x16 {
+				if id <= lastReply {
+					return errors.New("incubator: reused reply generation")
+				}
+				err = s.Engine.BeginReply(generation, id)
+				lastReply, replyEnded, outputRateLocked = id, false, true
+				break
+			}
+			if id != lastReply || id == 0 {
+				continue
+			}
+			if kind == 0x19 {
+				replyEnded = true
+				abortCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err = s.Engine.AbortReply(abortCtx, generation, id)
+				cancel()
+				if err != nil {
+					return err // No proven silence, even if the purge was canceled.
+				}
+				break
+			}
+			if replyEnded {
+				continue
+			}
+			block := replyBlock{id: id, rate: outputRate}
+			if kind == 0x17 {
+				if len(data) <= 4 || len(data)%2 != 0 {
+					return errors.New("incubator: malformed reply PCM16")
+				}
+				block.pcm = make([]int16, (len(data)-4)/2)
+				for i := range block.pcm {
+					block.pcm[i] = int16(binary.LittleEndian.Uint16(data[4+i*2:]))
+				}
+			} else {
+				replyEnded = true
+			}
+			select {
+			case replies <- block:
+			default:
+				return errors.New("incubator: reply audio exceeded playback queue")
+			}
 		case 0x10:
 			outputRateLocked = true
 			if len(data) == 0 || len(data)%2 != 0 || len(data) > 4096 {

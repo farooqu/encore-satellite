@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/farooqu/encore-satellite/platforms/linux"
@@ -19,12 +20,13 @@ const testMixAhead = 1920
 
 // Clocked by the test, not by Write: accepting PCM must never count as playing.
 type mixerPCM struct {
-	mu          sync.Mutex
-	ring, heard []byte
-	closed      bool
-	delayErr    error
-	writeErr    error
-	dropConsume int
+	mu                       sync.Mutex
+	ring, heard              []byte
+	closed                   bool
+	delayErr                 error
+	writeErr                 error
+	dropConsume              int
+	dropEntered, dropRelease chan struct{}
 }
 
 func (p *mixerPCM) Write(b []byte) (int, error) {
@@ -43,6 +45,10 @@ func (p *mixerPCM) Write(b []byte) (int, error) {
 }
 func (*mixerPCM) Drain() error { return errors.New("shared clock must not be drained") }
 func (p *mixerPCM) Drop() error {
+	if p.dropEntered != nil {
+		close(p.dropEntered)
+		<-p.dropRelease
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// DMA can advance after DELAY but before DROP. These samples were heard
@@ -566,6 +572,52 @@ func TestMixerDropDoesNotReplayDMARace(t *testing.T) {
 	if played.Load() != 0 {
 		t.Fatal("uncertain DROP frames counted as consumed")
 	}
+}
+
+func TestWaitPlaybackPurgeThroughDMADrop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &mixerPCM{dropEntered: make(chan struct{}), dropRelease: make(chan struct{})}
+		m := linux.NewMixer(p, testMixAhead)
+		defer m.Close()
+		release := sync.OnceFunc(func() { close(p.dropRelease) })
+		defer release()
+		m.SetVolume(1)
+		p.waitBuffered(t, testMixAhead)
+		voice := make([]int16, testMixAhead)
+		for i := range voice {
+			voice[i] = 1234
+		}
+		if err := m.Write48k(t.Context(), voice); err != nil {
+			t.Fatal(err)
+		}
+		p.consume(testMixAhead)
+		p.heardPCM()
+		p.waitBuffered(t, testMixAhead)
+		m.Flush()
+		select {
+		case <-p.dropEntered:
+		case <-time.After(time.Second):
+			t.Fatal("voice never reached DMA")
+		}
+		done := make(chan error, 1)
+		go func() { done <- m.WaitPlaybackPurge(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("purge completed before DMA drop: %v", err)
+		default:
+		}
+		release()
+		if err := <-done; err != nil {
+			t.Fatalf("completed DMA drop did not acknowledge purge: %v", err)
+		}
+		p.consume(testMixAhead)
+		for _, sample := range p.heardPCM() {
+			if sample != 0 {
+				t.Fatalf("discarded reply played after purge: %d", sample)
+			}
+		}
+	})
 }
 
 func TestMixerConsecutiveVoiceBlocksHaveNoQueueGaps(t *testing.T) {
