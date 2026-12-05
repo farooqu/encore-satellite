@@ -42,12 +42,6 @@ type Playback interface {
 	Flush()
 }
 
-// PlaybackPurge can confirm the host has discarded queued physical output.
-type PlaybackPurge interface {
-	Playback
-	WaitPlaybackPurge(context.Context) error
-}
-
 // Playback48k extends the 16 kHz playback contract with native 48 kHz mono PCM.
 // Both rates share the same stream cancellation, drain and flush semantics.
 type Playback48k interface {

@@ -129,7 +129,7 @@ func (m *Mixer) waitPurge() {
 	}
 }
 
-func (m *Mixer) wait(ctx context.Context, generation *uint64, ready func() bool) error {
+func (m *Mixer) wait(ctx context.Context, generation uint64, ready func() bool) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -137,7 +137,7 @@ func (m *Mixer) wait(ctx context.Context, generation *uint64, ready func() bool)
 		if m.err != nil {
 			return m.err
 		}
-		if generation != nil && *generation != m.generation {
+		if generation != m.generation {
 			return context.Canceled
 		}
 		if m.purge == 0 && !m.purging && ready() {
@@ -180,7 +180,7 @@ func (m *Mixer) voiceOp(ctx context.Context, op func(uint64) error) error {
 	defer func() { <-m.serial }()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.wait(ctx, &g, func() bool { return true }); err != nil {
+	if err := m.wait(ctx, g, func() bool { return true }); err != nil {
 		return err
 	}
 	// Bind only when playback starts, not during HTTP setup. Keep the fence
@@ -229,7 +229,7 @@ func (m *Mixer) writeVoice(ctx context.Context, samples []int16, native48k bool)
 			if len(m.voice)+len(converted) > voiceCapacity {
 				m.notifyOwner()
 			}
-			if err := m.wait(ctx, &g, func() bool { return len(m.voice)+len(converted) <= voiceCapacity }); err != nil {
+			if err := m.wait(ctx, g, func() bool { return len(m.voice)+len(converted) <= voiceCapacity }); err != nil {
 				return err
 			}
 			m.resample = r
@@ -250,7 +250,7 @@ func (m *Mixer) Drain(ctx context.Context) error {
 	return m.voiceOp(ctx, func(g uint64) error {
 		if !m.tail {
 			if m.resampled {
-				if err := m.wait(ctx, &g, func() bool { return len(m.voice)+63 <= voiceCapacity }); err != nil {
+				if err := m.wait(ctx, g, func() bool { return len(m.voice)+63 <= voiceCapacity }); err != nil {
 					return err
 				}
 				m.voice = m.resample.append(m.voice, make([]int16, 21))
@@ -259,7 +259,7 @@ func (m *Mixer) Drain(ctx context.Context) error {
 			m.tail = true
 			m.notifyOwner()
 		}
-		if err := m.wait(ctx, &g, func() bool { return m.voicePending == 0 }); err != nil {
+		if err := m.wait(ctx, g, func() bool { return m.voicePending == 0 }); err != nil {
 			return err
 		}
 		m.voiceCancel = nil
@@ -281,14 +281,6 @@ func (m *Mixer) Flush() {
 	m.resampled = false
 	m.tail = false
 	m.requestPurge(purgeVoice)
-}
-
-func (m *Mixer) WaitPlaybackPurge(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// The DMA drop itself can retire a voice generation. The acknowledgement
-	// belongs to the completed purge, not to the retired write/drain context.
-	return m.wait(ctx, nil, func() bool { return true })
 }
 
 // SetVolume applies the model's conservative physical gain to both contributors.

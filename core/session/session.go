@@ -26,7 +26,6 @@ type Command struct {
 	Intercom     bool // monitor_audio belongs to an intercom request
 	RequestID    uint64
 	WakeReport   wake.Report
-	ReplyID      uint32
 }
 
 // Link.Send must copy/enqueue without blocking on I/O, using a bounded queue.
@@ -75,8 +74,6 @@ type Engine struct {
 	link                            Link
 	generation                      uint64
 	turn                            uint64
-	replyID                         uint32
-	replyStop                       bool
 	ringSequence                    uint64
 	timerDeadlines                  []timerDeadline
 	callTimer                       *time.Timer
@@ -271,8 +268,6 @@ func (e *Engine) disconnect(reason string) {
 	e.player.Flush()
 	e.pre.Clear()
 	e.active, e.discard, e.haveFrame = false, false, false
-	e.replyID = 0
-	e.replyStop = false
 	e.outputTimer = false
 	e.skipOutput = false
 	e.inputOpen, e.outputOpen, e.cancelling = false, false, false
@@ -528,7 +523,7 @@ func (e *Engine) WakeState(generation uint64) (listen, stop bool, monitorID uint
 func (e *Engine) stopModelArmed() bool {
 	// Responding is call-owned and outlives the PCM stream: the app may still
 	// be preparing speech or waiting to hang up after the speaker drains.
-	return !e.discard && (e.active && (e.state.Phase == "speaking" || e.replyStop) || e.outputOpen || e.announcing || e.state.Alert)
+	return !e.discard && (e.active && e.state.Phase == "speaking" || e.outputOpen || e.announcing || e.state.Alert)
 }
 
 // ReportWake rechecks the exact monitor request after asynchronous inference.
@@ -614,8 +609,6 @@ func (e *Engine) start(detection wake.Detection, pre []int16) error {
 		e.state.Phase = "listening"
 	}
 	e.active = true
-	e.replyID = 0
-	e.replyStop = false
 	e.inputOpen = true
 	e.runStarted = false
 	e.outputReceived = false
@@ -768,7 +761,6 @@ func (e *Engine) stopOutput(reason string) error {
 	e.discard = e.discard || e.active || announcing || (e.outputOpen && !localOnly)
 	e.cancelling = e.cancelling || retire
 	e.active = false
-	e.replyID = 0
 	if !e.state.Muted {
 		e.announcing = false
 	}
@@ -863,8 +855,6 @@ func (e *Engine) Handle(generation uint64, event Event) error {
 		}
 		e.stopCallTimer()
 		e.active = false
-		e.replyID = 0
-		e.replyStop = false
 		e.inputOpen = false
 		e.responsePending = false
 		e.pre.Clear()
@@ -930,7 +920,6 @@ func (e *Engine) Handle(generation uint64, event Event) error {
 			break
 		}
 		e.state.Phase = "working"
-		e.replyStop = false
 		e.state.Speaker = event.Speaker
 	case "transcript":
 		// A local CALL_START is not acceptance, and final recognition wins.
@@ -977,15 +966,15 @@ func (e *Engine) Supports48k() bool {
 }
 
 func (e *Engine) OutputAtRate(generation uint64, rate int, samples []int16) error {
-	return e.outputSamples(generation, 0, 0, rate, samples)
+	return e.outputSamples(generation, 0, rate, samples)
 }
 
 // OutputIntercom admits queued relay PCM only for its original monitor request.
 func (e *Engine) OutputIntercom(generation, monitorID uint64, rate int, samples []int16) error {
-	return e.outputSamples(generation, monitorID, 0, rate, samples)
+	return e.outputSamples(generation, monitorID, rate, samples)
 }
 
-func (e *Engine) outputSamples(generation, monitorID uint64, replyID uint32, rate int, samples []int16) error {
+func (e *Engine) outputSamples(generation, monitorID uint64, rate int, samples []int16) error {
 	if len(samples) == 0 || len(samples) > 2048 {
 		return errors.New("session: invalid output block")
 	}
@@ -1001,10 +990,6 @@ func (e *Engine) outputSamples(generation, monitorID uint64, replyID uint32, rat
 	if generation != e.generation || e.link == nil {
 		e.mu.Unlock()
 		return ErrStale
-	}
-	if replyID != e.replyID || (replyID != 0 && !e.active) {
-		e.mu.Unlock()
-		return nil
 	}
 	if monitorID != 0 && (!e.intercom || e.state.MonitorID != monitorID) {
 		e.mu.Unlock()
@@ -1066,18 +1051,10 @@ func (e *Engine) outputSamples(generation, monitorID uint64, replyID uint32, rat
 }
 
 func (e *Engine) EndOutput(generation uint64) error {
-	return e.endOutput(generation, 0)
-}
-
-func (e *Engine) endOutput(generation uint64, replyID uint32) error {
 	e.mu.Lock()
 	if generation != e.generation || e.link == nil {
 		e.mu.Unlock()
 		return ErrStale
-	}
-	if replyID != e.replyID || (replyID != 0 && !e.active) {
-		e.mu.Unlock()
-		return nil
 	}
 	if e.localOutput != nil {
 		e.mu.Unlock()
@@ -1123,7 +1100,7 @@ func (e *Engine) endOutput(generation uint64, replyID uint32) error {
 		e.disconnect("playback_failed")
 		return err
 	}
-	return e.send(Command{Kind: "drained", ReplyID: replyID})
+	return e.send(Command{Kind: "drained"})
 }
 
 func (e *Engine) openOutput() {
