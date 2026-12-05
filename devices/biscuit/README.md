@@ -117,6 +117,17 @@ The filter keeps subtracting while listening but freezes learning during tentati
 and listening phases; this is not a general double-talk detector. Capture loss,
 privacy denial and delivery errors invalidate filter history and weights.
 
+With a compatible Voice Incubator, Biscuit advertises `reply_abort` for
+same-call agent conversations. It retains in-call capture when the server
+aborts an individual reply and acknowledges the tagged abort only after the
+PCM mixer has purged queued playback. Legacy peers still use ordinary PCM
+and drain frames. Action/Stop and mute retain their existing call-cancellation
+behavior. Unlike the Voice PE stop-word path at [`8ba314e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/components/voice_incubator/voice_incubator.cpp),
+reply abort doesn't end the call, so ordinary uninterrupted microphone input
+can carry the next utterance. `TestReplyAbortDuringWriteAndDrain` verifies
+the wire behavior with fake playback. Physical echo rejection, first-word
+retention and audible cut time still require a Biscuit hardware test.
+
 Incubator live listening uses `monitor` (`0x0A`); Enroll Voice and Teach Wake
 Word use `monitor_aec` (`0x0C`). Both use the same processed stream, only in
 response to an idle-session request from the existing trusted Incubator peer.

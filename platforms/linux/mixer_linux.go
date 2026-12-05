@@ -283,6 +283,12 @@ func (m *Mixer) Flush() {
 	m.requestPurge(purgeVoice)
 }
 
+func (m *Mixer) WaitPlaybackPurge(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.wait(ctx, m.generation, func() bool { return true })
+}
+
 // SetVolume applies the model's conservative physical gain to both contributors.
 func (m *Mixer) SetVolume(gain float64) {
 	m.mu.Lock()
