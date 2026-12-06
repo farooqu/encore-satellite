@@ -6,12 +6,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"log"
+	"math"
 	"os"
 	"sync"
 	"time"
 
 	"github.com/farooqu/encore-satellite/core/presentation"
-	"github.com/farooqu/encore-satellite/internal/esphomepairing"
 	"github.com/farooqu/encore-satellite/platforms/linux/alsa"
 )
 
@@ -22,8 +22,12 @@ type setupCue string
 
 const (
 	improvReady      setupCue = "improv-ready"
+	improvOpen       setupCue = "improv-open"
+	improvJoining    setupCue = "improv-joining"
+	improvExpired    setupCue = "improv-expired"
 	wifiConnected    setupCue = "wifi-connected"
 	haReady          setupCue = "ha-ready"
+	haWorking        setupCue = "ha-working"
 	pairingOpen      setupCue = "pairing-open"
 	pairingComplete  setupCue = "pairing-complete"
 	wifiFailed       setupCue = "wifi-failed"
@@ -99,38 +103,73 @@ func (e setupEvent) frame(now time.Time, muted bool, options RingOptions) [36]by
 	}
 	var frame [36]byte
 	_, cap := ringDrive(presentation.State{}, options)
-	level := byte(max(2, cap/4))
-	count, color := 12, [3]byte{level, level / 2, 0}
+	level := max(2, cap/4)
 	age := max(0, now.Sub(e.at))
+	blue, gold := [3]int{0, 1, 4}, [3]int{4, 3, 0}
+	set := func(i, pwm int, color [3]int) {
+		for channel, scale := range color {
+			frame[3*i+channel] = byte(pwm * scale / 4)
+		}
+	}
+	color := blue
+	mode := e.cue
 	switch e.cue {
-	case improvReady:
-	case haReady:
-		color = [3]byte{level, level, level}
-	case pairingOpen:
-		count = max(1, 12-int(age/(esphomepairing.Window/12)))
-		color = [3]byte{level, level, level}
+	case haReady, haWorking, pairingOpen, pairingTimeout:
+		color = gold
+	}
+	switch e.cue {
 	case wifiConnected, pairingComplete:
-		if age >= setupFlash {
+		if age < setupFlash {
+			count := 12
+			if !options.ReducedMotion {
+				count = min(12, 1+int(age/(setupFlash/24)))
+			}
+			for i := range count {
+				set(i, level, [3]int{0, 4, 0})
+			}
 			return frame
 		}
-		if !options.ReducedMotion {
-			count = min(12, 1+int(age/(setupFlash/24)))
+		if e.cue == pairingComplete {
+			return frame
 		}
-		color = [3]byte{0, level, 0}
+		mode, color = haWorking, gold // Wi-Fi succeeded; now hand off to HA.
 	case wifiFailed, pairingTimeout, appFailed:
 		if age < setupFlash {
-			// Visually distinct from steady full-ring mic mute.
-			count, color = 6, [3]byte{level, 0, 0}
-		} else if e.cue == pairingTimeout {
-			color = [3]byte{level, level, level}
-		} else if e.cue == appFailed {
+			for i := 3; i <= 8; i++ {
+				set(i, level, [3]int{4, 0, 0})
+			}
 			return frame
 		}
-	default:
-		return frame
+		switch e.cue {
+		case wifiFailed:
+			mode = improvOpen // Improv allows a retry in a renewed window.
+		case pairingTimeout:
+			mode = haReady
+		case appFailed:
+			return frame
+		}
 	}
-	for i := range count {
-		copy(frame[3*i:], color[:])
+	switch mode {
+	case improvReady, improvExpired, haReady:
+		// Bench sweep: segments 7 and 8 sit immediately beside Action.
+		set(7, level, color)
+		set(8, level, color)
+	case improvJoining, haWorking, improvOpen, pairingOpen:
+		dim := max(1, level/3)
+		for i := range 12 {
+			pwm := dim
+			if !options.ReducedMotion {
+				if mode == improvOpen || mode == pairingOpen {
+					pwm += int(float64(level-dim) * (1 - math.Cos(2*math.Pi*float64(age%(2800*time.Millisecond))/float64(2800*time.Millisecond))) / 2)
+				} else {
+					offset := (i - int(age/(200*time.Millisecond))%12 + 12) % 12
+					if offset < 3 {
+						pwm += (level - dim) * (3 - offset) / 3
+					}
+				}
+			}
+			set(i, pwm, color)
+		}
 	}
 	return frame
 }
@@ -139,16 +178,22 @@ func (e setupEvent) frame(now time.Time, muted bool, options RingOptions) [36]by
 // A new cue cancels stale speech. The independent ring worker can show privacy
 // or countdown changes even while the speaker is busy.
 type setupFeedback struct {
-	mu    sync.Mutex
-	event setupEvent
-	stop  context.CancelFunc
-	wake  chan struct{}
+	mu     sync.Mutex
+	event  setupEvent
+	speech setupEvent
+	stop   context.CancelFunc
+	wake   chan struct{}
 }
 
 func (f *setupFeedback) emit(cue setupCue) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.event = setupEvent{cue, time.Now()}
+	switch cue {
+	case improvOpen, improvJoining, improvExpired, haWorking:
+		return // Visual transitions don't interrupt the spoken prompt.
+	}
+	f.speech = f.event
 	if f.stop != nil {
 		f.stop()
 	}
@@ -167,7 +212,7 @@ func (f *setupFeedback) speak(ctx context.Context, play func(context.Context, se
 		case <-f.wake:
 		}
 		f.mu.Lock()
-		e := f.event
+		e := f.speech
 		if e == previous || ctx.Err() != nil {
 			f.mu.Unlock()
 			continue

@@ -214,16 +214,22 @@ func PrepareNetwork(ctx context.Context, c Config) error {
 		announceReady := sync.OnceFunc(func() { feedback.emit(improvReady) })
 		if err = bluez.Provision(ctx, "Encore Satellite Echo Dot", bluez.ProvisionOptions{DisconnectPeer: true, Options: improv.Options{
 			Name: c.Name, Version: "0.1.0-dev.0", Hardware: "Echo Dot 2", Authorize: auth,
-			Report: func(event string) { log.Printf("dot: improv %s", event) },
-			Join: func(joinCtx context.Context, w improv.WiFi) (string, error) {
-				url, err := joinWiFi(joinCtx, w)
-				if err == nil {
+			Report: func(event string) {
+				log.Printf("dot: improv %s", event)
+				switch event {
+				case "authorization_opened":
+					feedback.emit(improvOpen)
+				case "authorization_expired":
+					feedback.emit(improvExpired)
+				case "wifi_settings_accepted":
+					feedback.emit(improvJoining)
+				case "wifi_join_succeeded":
 					feedback.emit(wifiConnected)
-				} else if ctx.Err() == nil {
+				case "wifi_join_failed", "wifi_join_timeout":
 					feedback.emit(wifiFailed)
 				}
-				return url, err
 			},
+			Join: joinWiFi,
 			Health: func() error {
 				if err := ctx.Err(); err != nil {
 					return err

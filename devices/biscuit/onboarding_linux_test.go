@@ -7,8 +7,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/farooqu/encore-satellite/internal/esphomepairing"
 )
 
 func TestSetupClipsAreBoundedStandalonePCM(t *testing.T) {
@@ -54,6 +52,11 @@ func TestSetupSpeechDoesNotDelayNextTransition(t *testing.T) {
 		if got := <-started; got != haReady {
 			t.Fatalf("first cue = %q", got)
 		}
+		f.emit(haWorking)
+		synctest.Wait()
+		if len(started) != 0 || f.speech.cue != haReady {
+			t.Fatal("visual cue replaced the current spoken cue")
+		}
 		before := time.Now()
 		f.emit(pairingOpen)
 		if got := <-started; got != pairingOpen || time.Since(before) != 0 {
@@ -62,7 +65,7 @@ func TestSetupSpeechDoesNotDelayNextTransition(t *testing.T) {
 	})
 }
 
-func TestSetupRingShowsWaitingCountdownAndPrivacy(t *testing.T) {
+func TestSetupRingDistinguishesActionWorkAndAppWait(t *testing.T) {
 	start := time.Now()
 	options := RingOptions{Brightness: 50}
 	count := func(frame [36]byte, channel int) int {
@@ -77,11 +80,41 @@ func TestSetupRingShowsWaitingCountdownAndPrivacy(t *testing.T) {
 	frame := func(cue setupCue, age time.Duration, muted bool) [36]byte {
 		return (setupEvent{cue, start}).frame(start.Add(age), muted, options)
 	}
-	if amber, white := frame(improvReady, 0, false), frame(haReady, 0, false); count(amber, 2) != 0 || count(amber, 1) != 12 || count(white, 2) != 12 {
-		t.Fatal("Improv and HA waiting are not visually distinct")
+	wifi, ha := frame(improvReady, 0, false), frame(haReady, 0, false)
+	for i := range 12 {
+		b, g := wifi[3*i:3*i+3], ha[3*i:3*i+3]
+		if i == 7 || i == 8 {
+			if b[0] != 0 || b[2] <= b[1] || g[2] != 0 || g[0] <= g[1] || g[1] == 0 {
+				t.Fatalf("segment %d: want blue Wi-Fi and gold HA, got %v and %v", i, b, g)
+			}
+		} else if b[0]|b[1]|b[2]|g[0]|g[1]|g[2] != 0 {
+			t.Fatalf("segment %d: only the LEDs beside Action should be lit", i)
+		}
 	}
-	if got := count(frame(pairingOpen, esphomepairing.Window*3/4, false), 2); got != 3 {
-		t.Fatalf("pairing countdown at 3/4 elapsed = %d, want 3", got)
+	if frame(improvExpired, 0, false) != wifi || frame(pairingTimeout, setupFlash, false) != ha {
+		t.Fatal("expiry must return to the matching Action cue")
+	}
+	for _, cue := range []setupCue{improvOpen, pairingOpen} {
+		dim, bright := frame(cue, 0, false), frame(cue, 1400*time.Millisecond, false)
+		for i := range 12 {
+			if dim[3*i] != dim[0] || dim[3*i+2] != dim[2] || bright[3*i] != bright[0] || bright[3*i+2] != bright[2] {
+				t.Fatalf("%s did not pulse the whole ring together", cue)
+			}
+		}
+		if dim == bright || dim == ([36]byte{}) {
+			t.Fatalf("%s failed to pulse above a dim background", cue)
+		}
+	}
+	for _, item := range []struct {
+		cue     setupCue
+		age     time.Duration
+		channel int
+	}{{improvJoining, 0, 2}, {haWorking, 0, 0}, {wifiConnected, setupFlash, 0}} {
+		a, b := frame(item.cue, item.age, false), frame(item.cue, item.age+200*time.Millisecond, false)
+		c := item.channel
+		if count(a, c) != 12 || a == b || a[c] == a[9+c] {
+			t.Fatalf("%s must move a brighter arc above a dim full ring", item.cue)
+		}
 	}
 	if green := frame(wifiConnected, setupFlash/4, false); count(green, 1) != 7 || count(green, 0) != 0 || count(green, 2) != 0 {
 		t.Fatal("Wi-Fi success did not display a green sweep")
@@ -92,8 +125,12 @@ func TestSetupRingShowsWaitingCountdownAndPrivacy(t *testing.T) {
 			t.Fatalf("%q should show a red half-ring", cue)
 		}
 	}
-	if got := frame(pairingTimeout, setupFlash, false); got != frame(haReady, 0, false) {
-		t.Fatal("pairing timeout did not restore the HA waiting ring")
+	if got := frame(wifiFailed, setupFlash, false); got != frame(improvOpen, setupFlash, false) {
+		t.Fatal("Wi-Fi failure did not return to the open app window")
+	}
+	options.ReducedMotion = true
+	if a, b := frame(haWorking, 0, false), frame(haWorking, 200*time.Millisecond, false); a != b || count(a, 0) != 12 || a[0] != a[9] {
+		t.Fatal("reduced motion should show a steady dim working ring")
 	}
 	muted := frame(improvReady, 0, true)
 	if count(muted, 0) != 12 || count(muted, 1) != 0 || count(muted, 2) != 0 {

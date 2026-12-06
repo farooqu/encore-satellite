@@ -37,13 +37,22 @@ not an assertion that upstream licensed the WAVs under Apache-2.0.
 
 ## Setup behavior and hardware qualification
 
-Amber means ready for Improv. A brief green sweep acknowledges a leased,
-persisted Wi-Fi connection, not readiness for Home Assistant. White means a
-fresh Action press can open HA pairing; the white countdown starts only when
-the bootstrap API is listening and advertised. Completion requires the saved
-key, the advertised encrypted API, and normal runtime readiness. A short red
-half-ring indicates failure; steady full-ring mic mute takes precedence even
-when the privacy state is unreadable. Setup speech never opens capture. The
+Blue means Wi-Fi setup; gold means Home Assistant setup. Two steady segments
+bracket Action when a press is needed. A one-at-a-time bench sweep identified
+those segments as 7 and 8 (zero-based), next to Action at 3 o’clock with USB at
+12 o’clock. A brighter arc spins on a dim track
+while the Dot works; the whole ring slowly pulses while an authorized app
+window is open. Reduced motion replaces both animations with a steady dim ring.
+A brief green sweep acknowledges a leased, persisted Wi-Fi connection; a gold
+working cue follows while the Dot hands off to Home Assistant. The gold pulse
+starts only when the bootstrap API is listening and advertised. Completion
+requires the saved key, the advertised encrypted API, and normal runtime
+readiness. Expiry returns to that stage's Action cue, without changing the
+one-minute Improv or two-minute Home Assistant authorization windows. Setup
+does not use white. A short red half-ring indicates failure; steady full-ring
+mic mute remains the fallback until the kernel-owned mute button light is
+qualified on hardware, and unreadable privacy state still fails closed.
+Setup speech never opens capture. The
 completion clip uses the existing session announcement lane and may be
 suppressed by mic mute or other output ownership; an already paired boot does
 not replay onboarding. Feedback is best effort and newer prompts can interrupt

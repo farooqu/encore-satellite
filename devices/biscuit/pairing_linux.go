@@ -39,10 +39,17 @@ func waitForESPHomeKey(ctx context.Context, path string, action <-chan struct{},
 			return key, ctx.Err()
 		case <-action:
 		}
+		emit(haWorking)
 		ad.Encrypted, ad.Provisionable = false, true
 		err = serveAdvertisedAPI(ad, func(l net.Listener) error {
 			emit(pairingOpen)
-			return esphomepairing.Serve(ctx, l, info, func(key esphome.PSK) error { return saveNoiseKey(path, key) })
+			return esphomepairing.Serve(ctx, l, info, func(key esphome.PSK) error {
+				if err := saveNoiseKey(path, key); err != nil {
+					return err
+				}
+				emit(haWorking)
+				return nil
+			})
 		})
 		if err != nil {
 			return key, err

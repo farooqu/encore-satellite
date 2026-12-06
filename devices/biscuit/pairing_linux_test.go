@@ -105,6 +105,7 @@ func TestESPHomeFirstPairing(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("pairing did not wait for Action")
 	}
+	expectCue(haWorking)
 	expectCue(pairingOpen)
 	buttonWait(t, "ESPHome listener did not open after Action", func() bool {
 		c, err := net.DialTimeout("tcp", addr, time.Second)
@@ -204,6 +205,7 @@ func TestESPHomeFirstPairing(t *testing.T) {
 	if loaded != key {
 		t.Fatal("first pairing did not release the runtime with the saved key")
 	}
+	expectCue(haWorking)
 	select {
 	case cue := <-cues:
 		t.Fatalf("bootstrap issued premature completion or timeout cue: %q", cue)

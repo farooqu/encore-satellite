@@ -183,6 +183,7 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 	}
 	_ = os.Remove(ReadyPath)
 	stopFeedback() // Stop a stale prompt and release the setup-only speaker/ring.
+	finishing := setupEvent{haWorking, time.Now()}
 
 	// No capture, voice listener, or normal ESPHome controls exist until
 	// the saved key has been validated and the pairing window has closed.
@@ -224,7 +225,12 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 		return err
 	}
 	ring := &ringRenderer{volume: player.volumeFeedback, write: writeScaledRing}
-	if err = ring.update(engine.Snapshot(), captureReading{}, time.Now(), ringPolicy.snapshot()); err != nil {
+	if onboarding {
+		err = ring.writeFrame(finishing.frame(time.Now(), muted, ringPolicy.snapshot()))
+	} else {
+		err = ring.update(engine.Snapshot(), captureReading{}, time.Now(), ringPolicy.snapshot())
+	}
+	if err != nil {
 		return err
 	}
 	defer func() {
@@ -320,7 +326,14 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 					connected = state.Connected
 					log.Printf("encore flight: app_connected=%t", connected)
 				}
-				if cue := completeCue.Load(); cue != nil && now.Sub(cue.at) < setupFlash {
+				cue := completeCue.Load()
+				if onboarding && cue == nil {
+					if e := ring.writeFrame(finishing.frame(now, state.Muted || mutedNow(), ringPolicy.snapshot())); e != nil {
+						return e
+					}
+					continue
+				}
+				if cue != nil && now.Sub(cue.at) < setupFlash {
 					muted := state.Muted || mutedNow()
 					if mode := ringMode(state); muted || mode == "idle" || mode == "unavailable" || mode == "queued" || mode == "output" && state.Output.Owner == "announcement" {
 						if e := ring.writeFrame(cue.frame(now, muted, ringPolicy.snapshot())); e != nil {
