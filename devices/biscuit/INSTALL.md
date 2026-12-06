@@ -166,6 +166,21 @@ If both pass, start Encore with `adb -s "$DOT_SERIAL" reboot`.
    via discovery or its IP on port `6055` (LAN only). Unmute the Dot and press
    **Action** to try a voice command.
 
+## Return to TWRP from Encore without buttons
+
+From the Dot's physical USB rescue console on a confirmed native A/B boot,
+run this with the trusted SHA-256 of the **full installed recovery partition**
+used for your install. Do not use the hash of the shorter TWRP image file.
+
+```sh
+/usr/local/bin/arm64-verify reboot-recovery --execute "${TWRP_SHA256:?set the trusted recovery partition SHA-256}"
+```
+
+Encore checks the installed recovery, writes and verifies the one-shot recovery
+request, and reboots. It does not replace TWRP or change either boot slot.
+If the command rejects the request, or Encore or its USB console is unavailable,
+use the hardware recovery procedure instead.
+
 ## Hardware tests
 
 Two unlocked Dots booted the signed [0.1.63 seed](https://github.com/farooqu/encore-satellite/releases/tag/biscuit-0.1.63);

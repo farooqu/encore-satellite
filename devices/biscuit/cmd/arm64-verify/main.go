@@ -10,9 +10,31 @@ import (
 
 	"github.com/farooqu/encore-satellite/devices/biscuit/internal/nativeab"
 	"github.com/farooqu/encore-satellite/platforms/linuxupdate"
+	"golang.org/x/sys/unix"
 )
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "reboot-recovery" {
+		if len(os.Args) != 4 || os.Args[2] != "--execute" {
+			fmt.Fprintln(os.Stderr, "usage: arm64-verify reboot-recovery --execute TWRP_SHA256")
+			os.Exit(2)
+		}
+		if _, err := os.Stat("/run/encore/native-ab"); err != nil {
+			fmt.Fprintln(os.Stderr, "recovery reboot requires a running native A/B Encore install")
+			os.Exit(1)
+		}
+		if err := nativeab.Device().ArmRecovery(os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("TWRP verified and recovery request armed; restarting")
+		unix.Sync()
+		if err := unix.Reboot(unix.LINUX_REBOOT_CMD_RESTART); err != nil {
+			fmt.Fprintln(os.Stderr, "automatic restart failed; recovery is armed for the next reboot:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 {
 		device := nativeab.Device()
 		var err error

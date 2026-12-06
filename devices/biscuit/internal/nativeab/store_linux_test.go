@@ -31,6 +31,64 @@ func reject(t *testing.T, err error) {
 	}
 }
 
+func TestArmRecoveryChangesOnlyTheCommandOnAConfirmedBoot(t *testing.T) {
+	recovery := make([]byte, 16<<20)
+	copy(recovery, "ANDROID! test TWRP")
+	digest := fmt.Sprintf("%x", sha256.Sum256(recovery))
+	for _, mode := range []string{"wrong-recovery", "pending-command", "bad-control", "trial", "locked", "confirmed"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			misc := make([]byte, 1536)
+			misc[32], misc[511], misc[512], misc[1023], misc[1024] = 3, 19, 23, 29, 31
+			copy(misc[0x360:], "\x00ABB\x01\x8f\x8e")
+			wantDigest := digest
+			switch mode {
+			case "wrong-recovery":
+				wantDigest = fmt.Sprintf("%064x", 8)
+			case "pending-command":
+				copy(misc, "boot-fastboot")
+			case "bad-control":
+				misc[0x361] = 'Z'
+			case "trial":
+				misc[0x365], misc[0x366] = 0x1f, 0x8e
+			}
+			miscPath, recoveryPath, booted := filepath.Join(dir, "misc"), filepath.Join(dir, "recovery"), filepath.Join(dir, "slot")
+			check(t, os.WriteFile(miscPath, misc, 0600))
+			check(t, os.WriteFile(recoveryPath, recovery, 0600))
+			check(t, os.WriteFile(booted, []byte("a\n"), 0600))
+			s := Store{dir, booted, func(partition, flags int) (*os.File, error) {
+				switch {
+				case partition == 8:
+					return os.OpenFile(miscPath, flags, 0)
+				case partition == 12 && flags == os.O_RDONLY:
+					return os.Open(recoveryPath)
+				default:
+					t.Fatalf("unexpected partition access: %d (%d)", partition, flags)
+					return nil, nil
+				}
+			}}
+			if mode == "locked" {
+				lock, err := s.updateLock()
+				check(t, err)
+				defer lock.Close()
+			}
+			err := s.ArmRecovery(wantDigest)
+			if mode == "confirmed" {
+				check(t, err)
+				copy(misc, "boot-recovery")
+				reject(t, s.ArmRecovery(wantDigest)) // do not overwrite a pending command
+			} else {
+				reject(t, err)
+			}
+			got, err := os.ReadFile(miscPath)
+			check(t, err)
+			if !bytes.Equal(got, misc) {
+				t.Fatal("unexpected change in MISC")
+			}
+		})
+	}
+}
+
 func TestSignedNativeInstallOnlyActivatesVerifiedInactivePair(t *testing.T) {
 	if LayoutID != fmt.Sprintf("%x", sha256.Sum256([]byte(Format))) {
 		t.Fatal("native layout ID differs from the release packager's protocol digest")

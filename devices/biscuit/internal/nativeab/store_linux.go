@@ -37,9 +37,9 @@ type Store struct {
 func Device() Store { return Store{Directory, "/run/encore/slot", openPartition} }
 
 func openPartition(partition int, flags int) (*os.File, error) {
-	names := map[int]string{8: "misc", 10: "boot_a", 11: "boot_b"}
+	names := map[int]string{8: "misc", 10: "boot_a", 11: "boot_b", 12: "recovery"}
 	name, ok := names[partition]
-	if !ok {
+	if !ok || (partition == 12 && flags != os.O_RDONLY) {
 		return nil, errors.New("partition outside native A/B allowlist")
 	}
 	node := fmt.Sprintf("mmcblk0p%d", partition)
@@ -48,7 +48,13 @@ func openPartition(partition int, flags int) (*os.File, error) {
 	if err != nil || !strings.Contains(strings.ToLower("\n"+string(uevent)), "\npartname="+name+"\n") {
 		return nil, fmt.Errorf("wrong GPT role for %s", node)
 	}
-	if partition != 8 {
+	if partition == 12 {
+		size, _ := os.ReadFile(sys + "size")
+		if strings.TrimSpace(string(size)) != "32768" {
+			return nil, fmt.Errorf("wrong recovery size for %s", node)
+		}
+	}
+	if partition == 10 || partition == 11 {
 		start, _ := os.ReadFile(sys + "start")
 		size, _ := os.ReadFile(sys + "size")
 		if strings.TrimSpace(string(start)) != strconv.Itoa(163840+(partition-10)*32768) || strings.TrimSpace(string(size)) != "32768" {
@@ -208,18 +214,76 @@ func bootPrefix(f *os.File, n int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Install treats boot control as the sole activation record. It disables the
-// inactive slot before replacing either member, so a partial old fallback
-// cannot be selected while its boot/runtime pair is being overwritten.
-func (s Store) Install(m linuxupdate.Manifest, key ed25519.PublicKey, channel, proof, downloaded string) error {
+func (s Store) updateLock() (*os.File, error) {
 	lock, err := os.OpenFile(filepath.Join(s.dir, ".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("native A/B operation in progress: %w", err)
+	}
+	return lock, nil
+}
+
+// ArmRecovery sets the one-shot LK request without replacing recovery or
+// selecting a different Encore slot. expected is a trusted full p12 digest.
+func (s Store) ArmRecovery(expected string) error {
+	lock, err := s.updateLock()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if trial, err := s.Trial(); err != nil || trial {
+		return errors.New("recovery requires a confirmed native slot with no pending boot request")
+	}
+	recovery, err := s.open(12, os.O_RDONLY)
+	if err != nil {
 		return err
 	}
+	actual, err := bootPrefix(recovery, bootBytes)
+	recovery.Close()
+	if err != nil || actual != expected {
+		return errors.New("recovery partition does not match the trusted SHA-256")
+	}
+	misc, err := s.open(8, os.O_RDWR)
+	if err != nil {
+		return err
+	}
+	defer misc.Close()
+	var before, after [1024]byte
+	control, err := controlSector(misc)
+	if err != nil {
+		return err
+	}
+	if _, err := misc.ReadAt(before[:], 0); err != nil {
+		return err
+	}
+	if [32]byte(before[:32]) != [32]byte{} || [512]byte(before[512:]) != control {
+		return errors.New("MISC changed before setting recovery request")
+	}
+	copy(before[:32], "boot-recovery")
+	if _, err := misc.WriteAt(before[:32], 0); err != nil {
+		return err
+	}
+	if err := misc.Sync(); err != nil {
+		return err
+	}
+	if _, err := misc.ReadAt(after[:], 0); err != nil || after != before {
+		return errors.New("MISC recovery request or A/B metadata did not verify; do not reboot")
+	}
+	return nil
+}
+
+// Install treats boot control as the sole activation record. It disables the
+// inactive slot before replacing either member, so a partial old fallback
+// cannot be selected while its boot/runtime pair is being overwritten.
+func (s Store) Install(m linuxupdate.Manifest, key ed25519.PublicKey, channel, proof, downloaded string) error {
+	lock, err := s.updateLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	r, err := linuxupdate.VerifyRelease([]byte(proof), key, m, channel)
 	if err != nil || m.Target != Target || m.Format != Format || m.BaseSHA256 != LayoutID {
 		return errors.New("invalid native A/B release proof")
