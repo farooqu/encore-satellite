@@ -54,6 +54,34 @@ without advertising audio controls. A runtime stuck before it opens that API
 can still fail the trial. The watchdog deadline is unchanged. Qualify HA and
 voice separately before Stable promotion.
 
+## Stock radio firmware
+
+Encore does not redistribute the stock radio files. Preflight verifies the
+size and SHA-256 of all four files on **both** stock system slots; Encore
+copies the verified `system_a` files into RAM at boot. The required set is
+`WIFI_RAM_CODE_8163` (Wi-Fi), `ROMv2_lm_patch_1_0_hdr.bin` and
+`ROMv2_lm_patch_1_1_hdr.bin` (MediaTek combo-radio ROM patches), and
+`WMT_SOC.cfg` (radio configuration). See [the file pins](stock-firmware).
+
+**Oldest verified match:** Fire OS **6.5.6.1 (`NS6561/4929`;
+software version `9698492804`)**. Use the numeric software version as a guide,
+not a dotted-version comparison: Fire OS 6.4.6.6 (`NS6466/6302`, software
+version `11712110212`) has a lower-looking label but also matches. A numeric
+version is not an install gate; both stock slots must pass the file check.
+
+We compared the reconstructed stock `system` partitions of all 51 Biscuit OTAs
+in this [firmware catalog snapshot](https://github.com/FTVDB/FTVDB/blob/5f2c607b942045601c79b689f8a2d8c6486cb581/database/firmware/com.amazon.biscuit.android.os.json).
+The ranges below describe the surveyed builds, in numeric software version order.
+
+| Surveyed builds | Count | Radio files compared with Encore's pins |
+| --- | ---: | --- |
+| Fire OS 5 | 10 | Both ROM patches differ on every build. The Wi-Fi file matches on 4 builds; the config matches on all 10. |
+| `NS6555/4310` through `NS6560/4781` | 11 | Wi-Fi and config match; both ROM patches differ. |
+| `NS6561/4929` through `NS65751/8888` (Fire OS 6.5.7.5.1) | 30 | All four files match on every build. |
+
+This offline comparison establishes radio file compatibility only. It does not
+qualify a build for Amonet unlocking or verify a full Encore install on it.
+
 ## Private persistent ARM64 starter
 
 ```sh
@@ -85,8 +113,8 @@ not the source archive. Release builds retain that archive separately in
 `alpine-go-source.tar.gz`; keep it with the release for distribution.
 
 **Before installing Encore:** Start with an Echo Dot (2nd gen, `biscuit`) on
-stock Fire OS, with both `system_a` and `system_b` intact. The starter currently
-accepts the exact radio firmware set from Fire OS 6.5.7.4. Prepare the Dot with
+stock Fire OS, with both `system_a` and `system_b` intact and containing the
+[supported radio files](#stock-radio-firmware). Prepare the Dot with
 the upstream [Amonet Biscuit project](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/),
 then boot its Biscuit TWRP and verify root ADB. Encore does not bundle Amonet
 or TWRP, and Techo5 is not a prerequisite. The bench test established a

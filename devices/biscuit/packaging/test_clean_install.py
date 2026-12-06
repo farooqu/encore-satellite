@@ -71,9 +71,14 @@ class CleanInstallTests(unittest.TestCase):
 
         releases = [release("biscuit-v0.10.0-dev.9"), release("biscuit-v0.10.0-dev.12"),
                     release("biscuit-v0.10.0-dev.13", native=False),
-                    release("biscuit-v0.10.0-dev.14", immutable=False), release("android-v2.0.0")]
+                    release("biscuit-v0.10.0-dev.14", immutable=False), release("android-v2.0.0"),
+                    release("biscuit-0.10.0")]
         self.assertEqual(clean_install.select_release(releases, None), ("biscuit-v0.10.0-dev.12", "a" * 64))
         self.assertEqual(clean_install.select_release(releases, "0.10.0-dev.9")[0], "biscuit-v0.10.0-dev.9")
+        self.assertEqual(clean_install.select_release([*releases, release("biscuit-v0.10.0")], None)[0],
+                         "biscuit-v0.10.0")
+        with self.assertRaisesRegex(ValueError, "no matching immutable"):
+            clean_install.select_release(releases, "biscuit-0.10.0")
         with self.assertRaisesRegex(ValueError, "no matching immutable"):
             clean_install.select_release(releases, "biscuit-v0.10.0-dev.14")
         releases[1]["assets"][-1]["digest"] = None

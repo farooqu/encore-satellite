@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "release"))
 import pipeline
 
 HEX = re.compile(r"[a-f0-9]{64}")
-TAG = re.compile(r"biscuit-v?(\d+\.\d+\.\d+(?:-dev\.\d+)?)")
+TAG = re.compile(r"biscuit-v(\d+\.\d+\.\d+(?:-dev\.\d+)?)")
 
 
 def command(*args, timeout=30, **kwargs):
@@ -144,7 +144,7 @@ sync
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", help="exact USB serial in TWRP (default: the only USB device)")
-    parser.add_argument("--version", help="Biscuit release tag or version (default: newest signed native release)")
+    parser.add_argument("--version", help="version or biscuit-v… tag (default: highest signed native version with that tag prefix)")
     parser.add_argument("--twrp-sha256", help="optionally pin the full recovery partition to a trusted SHA-256")
     parser.add_argument("--name", help="new DNS device name")
     parser.add_argument("--wifi-ssid", help="optional WPA2 seed; prompts privately for the passphrase on --apply")

@@ -8,6 +8,15 @@ partitions intact. To keep your setup, use
 
 ## One-command clean install from recovery
 
+**Stock firmware to look for:** Fire OS **6.5.6.1 (`NS6561/4929`, software
+version `9698492804`)** is the oldest Biscuit build verified to contain all
+four radio files Encore needs. If you already use the Alexa app, check
+[Devices → your Dot → Device Settings → About](https://www.amazon.com/gp/help/customer/display.html?nodeId=GGKZ8CZYMD47WG7U).
+Use `9698492804` or higher as a guide for the numeric software version, not
+the dotted Fire OS label. You do not need to update Fire OS if both stock
+system slots already have the [matching radio files](packaging/README.md#stock-radio-firmware).
+The installer checks the files in both slots, not the version number.
+
 First use the [Amonet Biscuit guide on XDA](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/)
 to unlock the Dot and install the Biscuit TWRP that matches its boot chain.
 Encore does not unlock the Dot, download or flash TWRP, or change either Fire OS
@@ -19,9 +28,10 @@ release download.
 Boot the Dot into its installed TWRP as described in the Amonet guide. The
 installer starts in recovery; it does not use fastboot. Connect just one USB
 ADB device, or pass its exact `--serial` from `adb devices`. The default selects
-the highest version among published immutable signed Biscuit native releases,
-including Dev releases. To pin a version, use `--version 0.10.0-dev.12`
-(or the full `biscuit-v0.10.0-dev.12` tag).
+the highest version among published immutable signed native releases tagged
+`biscuit-v…`, including Dev releases. It ignores the old `biscuit-…` tags
+without the `v`. To pin a version, use `--version 0.10.0-dev.12` (or the full
+`biscuit-v0.10.0-dev.12` tag).
 
 ```sh
 python3 devices/biscuit/packaging/clean_install.py --apply
