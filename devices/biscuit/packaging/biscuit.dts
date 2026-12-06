@@ -4,6 +4,11 @@
 // qualification is implied. Keep upstream model/provenance names in its source.
 #include "libreecho-radar-puffin.dts"
 
+&{/soc/i2c@11009000/tlv320aic32x4@18} {
+	// The descriptor-based codec driver honors polarity: release reset high.
+	reset-gpios = <&pio 51 GPIO_ACTIVE_LOW>;
+};
+
 / {
 	model = "Encore Biscuit 6.1 experiment";
 
