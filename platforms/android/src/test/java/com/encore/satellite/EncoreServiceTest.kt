@@ -83,7 +83,7 @@ class EncoreServiceTest {
 
     @Test fun sendspinHelloIdentifiesTheEsphomeDeviceWithoutReplacingPairingIdentity() {
         val mac = "02:7a:12:93:df:01"
-        val host = MusicHost(RuntimeEnvironment.getApplication(), "Encore Android · DF01", mac,
+        val host = MusicHost(RuntimeEnvironment.getApplication(), "Encore Display · DF01", mac,
             "Tab 10.1 Pro", "ACME Inc.", "1.2.3-dev.4", KeyGenerator.getInstance("AES").generateKey())
         val hello = JSONObject(MessageBuilder.buildClientHello(
             deviceName = host.deviceName,
@@ -95,7 +95,7 @@ class EncoreServiceTest {
             macAddress = host.macAddress,
         )).getJSONObject("payload")
         val device = hello.getJSONObject("device_info")
-        assertEquals("Encore Android · DF01", hello.getString("name"))
+        assertEquals("Encore Display · DF01", hello.getString("name"))
         assertEquals(mac, device.getString("mac_address"))
         assertEquals("Tab 10.1 Pro", device.getString("product_name"))
         assertEquals("ACME Inc.", device.getString("manufacturer"))
@@ -107,7 +107,7 @@ class EncoreServiceTest {
         val context = RuntimeEnvironment.getApplication()
         val key = KeyGenerator.getInstance("AES").generateKey()
         val mac = "02:7a:12:93:df:01"
-        fun host() = MusicHost(context, "Encore Android · DF01", mac, "Tab 10.1 Pro", "ACME Inc.", "1.2.3", key)
+        fun host() = MusicHost(context, "Encore Display · DF01", mac, "Tab 10.1 Pro", "ACME Inc.", "1.2.3", key)
         val before = host()
         val token = before.pairingToken()
         val psk = ByteArray(32) { 7 }

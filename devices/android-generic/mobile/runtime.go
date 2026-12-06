@@ -194,7 +194,7 @@ const ESPHomeVersion = esphomeadapter.CompatibilityVersion
 
 // ESPHomeFriendlyName is the unit's default display name in Home Assistant.
 func (r *Runtime) ESPHomeFriendlyName() string {
-	return "Encore Android · " + strings.ToUpper(strings.ReplaceAll(r.mac[12:], ":", ""))
+	return "Encore Display · " + strings.ToUpper(strings.ReplaceAll(r.mac[12:], ":", ""))
 }
 
 // ConfigureHardware supplies Android's hardware labels before starting ESPHome.

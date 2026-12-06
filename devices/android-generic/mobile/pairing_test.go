@@ -79,7 +79,7 @@ func TestHomeAssistantKeyEnablesEncryptedControlsAfterReopen(t *testing.T) {
 		if info.ApiEncryptionProvisionable != provisionable || info.MacAddress != "02:13:24:35:0a:b2" || info.Name != "encore-android-350ab2" {
 			t.Fatal("ESPHome did not preserve per-unit identity or report the correct provisioning state", info)
 		}
-		if info.FriendlyName != "Encore Android · 0AB2" || info.ProjectName != "Encore Satellite.ACME Inc․ Tab 10․1 Pro" ||
+		if info.FriendlyName != "Encore Display · 0AB2" || info.ProjectName != "Encore Satellite.ACME Inc․ Tab 10․1 Pro" ||
 			info.Manufacturer != "ACME Inc." || info.Model != "Tab 10.1 Pro" ||
 			info.ProjectVersion != version || info.EsphomeVersion != esphome.DefaultESPHomeVersion {
 			t.Fatalf("incorrect Android metadata (want installed version %q): %v", version, info)

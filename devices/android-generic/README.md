@@ -191,7 +191,7 @@ these devices, acoustic timings or model-backed enrollment/training.
    Microphone capture, Incubator and Sendspin stay off until ESPHome pairing succeeds.
 2. On a fresh install, tap **Pair with Home Assistant** on the Android setup screen.
    On a trusted LAN, open Home Assistant **Settings → Devices & services** and
-   add the discovered satellite as **Encore Android · 0AB2** (or add ESPHome by
+   add the discovered satellite as **Encore Display · 0AB2** (or add ESPHome by
    tablet IP, TCP 6053) within two minutes. The friendly name ends in the last
    four uppercase hex digits of the app's saved, generated MAC. The ESPHome
    node name is `encore-android-` plus the last six hex digits of that MAC, for

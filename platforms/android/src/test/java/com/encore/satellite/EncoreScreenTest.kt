@@ -116,7 +116,7 @@ class EncoreScreenTest {
         allow.assertIsDisplayed()
         pair.assertDoesNotExist()
         compose.runOnIdle {
-            state.value = state.value.copy(name = "encore-android-350ab2", espHomeFriendlyName = "Encore Android · 0AB2", esphome = "unpaired")
+            state.value = state.value.copy(name = "encore-android-350ab2", espHomeFriendlyName = "Encore Display · 0AB2", esphome = "unpaired")
             microphonePermission.value = true
         }
         allow.assertDoesNotExist()
@@ -129,7 +129,7 @@ class EncoreScreenTest {
         capture("android-ha-setup-ready")
         pair.performClick()
         pair.assertDoesNotExist()
-        compose.onNodeWithText("add Encore Android · 0AB2 under Discovered", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("add Encore Display · 0AB2 under Discovered", substring = true).assertIsDisplayed()
         capture("android-ha-setup-waiting")
         compose.runOnIdle { state.value = state.value.copy(esphome = "expired") }
         compose.onNodeWithText("pairing window expired", substring = true).assertIsDisplayed()
@@ -161,7 +161,7 @@ class EncoreScreenTest {
     }
 
     @Test fun setupSurvivesDeferralsAndPairedUpgradesDoNotReplayIt() {
-        val state = mutableStateOf(EncoreState(esphome = "unpaired", name = "encore-android-350ab2", espHomeFriendlyName = "Encore Android · 0AB2"))
+        val state = mutableStateOf(EncoreState(esphome = "unpaired", name = "encore-android-350ab2", espHomeFriendlyName = "Encore Display · 0AB2"))
         val microphone = mutableStateOf(false)
         val notificationsReviewed = mutableStateOf(false)
         val stage = mutableStateOf(SetupStage.NEW)
