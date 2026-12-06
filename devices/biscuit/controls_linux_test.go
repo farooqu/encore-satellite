@@ -687,8 +687,8 @@ func TestRingFramesDistinguishInputWorkQueuedPlaybackAndPriority(t *testing.T) {
 		t.Fatal("recording indicator lost its distinction at minimum brightness", frame)
 	}
 	monitoring.Muted = true
-	if frame := at(monitoring, 0, 0); frame[0] == 0 || frame[0] != frame[3] || frame[2] != 0 {
-		t.Fatal("recording indicator replaced privacy red", frame)
+	if frame := at(monitoring, 0, 0); frame != ([36]byte{}) {
+		t.Fatal("recording indicator remained while muted", frame)
 	}
 	input := ready
 	input.Active, input.Input = true, "listening"
@@ -758,9 +758,8 @@ func TestRingFramesDistinguishInputWorkQueuedPlaybackAndPriority(t *testing.T) {
 	}
 	output.Muted, output.Connected, output.CaptureReady = true, false, false
 	options.Brightness = 1
-	privacy := at(output, 1, 0)
-	if privacy != at(output, 0, 7777) || privacy[0] < 8 || privacy[1] != 0 || privacy[2] != 0 {
-		t.Fatal("low brightness or overlapping status hid steady privacy", privacy)
+	if frame := at(output, 1, 0); frame != ([36]byte{}) {
+		t.Fatal("muted capture was shown as unavailable", frame)
 	}
 	for _, mode := range []presentation.State{work, {Connected: true, CaptureReady: true, Output: presentation.Output{State: "playing"}, Night: "off"}, {Connected: true, CaptureReady: true, Alert: true, Night: "off"}} {
 		options.Brightness, options.ReducedMotion = 100, true
@@ -817,7 +816,9 @@ func TestRingStockBrightnessAndCurrentTransitions(t *testing.T) {
 	var frame [36]byte
 	var current byte
 	writes, changes := 0, 0
+	now := time.Now()
 	r := &ringRenderer{
+		volume: func() volumeFeedback { return volumeFeedback{steps: speakerMaxSteps, at: now} },
 		write: func(b []byte) error {
 			writes++
 			_, err := hex.Decode(frame[:], b[:72])
@@ -832,10 +833,9 @@ func TestRingStockBrightnessAndCurrentTransitions(t *testing.T) {
 			return nil
 		},
 	}
-	// Privacy red is an unattenuated source color, independent of animation
-	// envelopes. Expectations come from the OEM table, including both sides
-	// of each current-band transition, not from the implementation's table.
-	s := presentation.State{Muted: true, Night: "off"}
+	// Full volume shows half the OEM PWM cap, rounded up. The expected
+	// caps cover both sides of each current-band transition.
+	s := presentation.State{Connected: true, CaptureReady: true, WakeReady: true, Night: "off"}
 	for _, tc := range []struct {
 		brightness int
 		current    byte
@@ -845,16 +845,17 @@ func TestRingStockBrightnessAndCurrentTransitions(t *testing.T) {
 		{50, 2, 192}, {51, 1, 131}, {75, 1, 244}, {76, 0, 125}, {100, 0, 223},
 	} {
 		options := RingOptions{Brightness: tc.brightness}
-		if err := r.update(s, captureReading{}, time.Now(), options); err != nil {
+		if err := r.update(s, captureReading{}, now, options); err != nil {
 			t.Fatal(err)
 		}
+		level := tc.pwm/2 + tc.pwm%2
 		for i := range 12 {
-			if current != tc.current || [3]byte(frame[i*3:i*3+3]) != [3]byte{tc.pwm, 0, 0} {
+			if current != tc.current || [3]byte(frame[i*3:i*3+3]) != [3]byte{level, level, level} {
 				t.Fatalf("brightness %d: current %d frame %v", tc.brightness, current, frame)
 			}
 		}
 		beforeWrites, beforeChanges := writes, changes
-		if err := r.update(s, captureReading{}, time.Now(), options); err != nil || writes != beforeWrites || changes != beforeChanges {
+		if err := r.update(s, captureReading{}, now, options); err != nil || writes != beforeWrites || changes != beforeChanges {
 			t.Fatal("unchanged current/frame was not coalesced", err)
 		}
 	}
@@ -873,7 +874,8 @@ func TestRingStockBrightnessAndCurrentTransitions(t *testing.T) {
 		{"off", 100, 0, 223},
 	} {
 		s.Night = tc.night
-		if err := r.update(s, captureReading{}, time.Now(), RingOptions{Brightness: tc.brightness}); err != nil || current != tc.current || frame[0] != tc.pwm {
+		level := tc.pwm/2 + tc.pwm%2
+		if err := r.update(s, captureReading{}, now, RingOptions{Brightness: tc.brightness}); err != nil || current != tc.current || frame[0] != level {
 			t.Fatal("night transition did not apply brightness policy", tc, current, frame, err)
 		}
 	}
@@ -909,8 +911,8 @@ func TestRingDriveWriteFailureDoesNotAdvanceOutput(t *testing.T) {
 					return nil
 				},
 			}
-			s := presentation.State{Muted: true, Night: "on"}
-			options := RingOptions{Brightness: 100}
+			s := presentation.State{Connected: true, Alert: true, Night: "on"}
+			options := RingOptions{Brightness: 100, ReducedMotion: true}
 			if err := r.update(s, captureReading{}, time.Now(), options); err != nil {
 				t.Fatal(err)
 			}
@@ -918,14 +920,14 @@ func TestRingDriveWriteFailureDoesNotAdvanceOutput(t *testing.T) {
 			if err := r.update(s, captureReading{}, time.Now(), options); !errors.Is(err, boom) {
 				t.Fatal("lost driver error", err)
 			}
-			if failure == "blank" && (current != 3 || frame[0] != 8) {
+			if failure == "blank" && (current != 3 || frame[0] != 3) {
 				t.Fatal("failed blank still changed drive", current, frame)
 			}
 			if failure != "blank" && frame != [36]byte{} {
 				t.Fatal("failed transition left LEDs lit", current, frame)
 			}
 			fail = false
-			if err := r.update(s, captureReading{}, time.Now(), options); err != nil || current != 0 || frame[0] != 223 {
+			if err := r.update(s, captureReading{}, time.Now(), options); err != nil || current != 0 || frame[0] != 109 {
 				t.Fatal("retry did not apply complete stock output", current, frame, err)
 			}
 		})

@@ -77,10 +77,10 @@ func TestSetupRingDistinguishesActionWorkAndAppWait(t *testing.T) {
 		}
 		return n
 	}
-	frame := func(cue setupCue, age time.Duration, muted bool) [36]byte {
-		return (setupEvent{cue, start}).frame(start.Add(age), muted, options)
+	frame := func(cue setupCue, age time.Duration) [36]byte {
+		return (setupEvent{cue, start}).frame(start.Add(age), options)
 	}
-	wifi, ha := frame(improvReady, 0, false), frame(haReady, 0, false)
+	wifi, ha := frame(improvReady, 0), frame(haReady, 0)
 	for i := range 12 {
 		b, g := wifi[3*i:3*i+3], ha[3*i:3*i+3]
 		if i == 7 || i == 8 {
@@ -91,11 +91,11 @@ func TestSetupRingDistinguishesActionWorkAndAppWait(t *testing.T) {
 			t.Fatalf("segment %d: only the LEDs beside Action should be lit", i)
 		}
 	}
-	if frame(improvExpired, 0, false) != wifi || frame(pairingTimeout, setupFlash, false) != ha {
+	if frame(improvExpired, 0) != wifi || frame(pairingTimeout, setupFlash) != ha {
 		t.Fatal("expiry must return to the matching Action cue")
 	}
 	for _, cue := range []setupCue{improvOpen, pairingOpen} {
-		dim, bright := frame(cue, 0, false), frame(cue, 1400*time.Millisecond, false)
+		dim, bright := frame(cue, 0), frame(cue, 1400*time.Millisecond)
 		for i := range 12 {
 			if dim[3*i] != dim[0] || dim[3*i+2] != dim[2] || bright[3*i] != bright[0] || bright[3*i+2] != bright[2] {
 				t.Fatalf("%s did not pulse the whole ring together", cue)
@@ -110,35 +110,26 @@ func TestSetupRingDistinguishesActionWorkAndAppWait(t *testing.T) {
 		age     time.Duration
 		channel int
 	}{{improvJoining, 0, 2}, {haWorking, 0, 0}, {wifiConnected, setupFlash, 0}} {
-		a, b := frame(item.cue, item.age, false), frame(item.cue, item.age+200*time.Millisecond, false)
+		a, b := frame(item.cue, item.age), frame(item.cue, item.age+200*time.Millisecond)
 		c := item.channel
 		if count(a, c) != 12 || a == b || a[c] == a[9+c] {
 			t.Fatalf("%s must move a brighter arc above a dim full ring", item.cue)
 		}
 	}
-	if green := frame(wifiConnected, setupFlash/4, false); count(green, 1) != 7 || count(green, 0) != 0 || count(green, 2) != 0 {
+	if green := frame(wifiConnected, setupFlash/4); count(green, 1) != 7 || count(green, 0) != 0 || count(green, 2) != 0 {
 		t.Fatal("Wi-Fi success did not display a green sweep")
 	}
 	for _, cue := range []setupCue{wifiFailed, pairingTimeout, appFailed} {
-		fault := frame(cue, 0, false)
+		fault := frame(cue, 0)
 		if count(fault, 0) != 6 || count(fault, 1) != 0 || count(fault, 2) != 0 {
 			t.Fatalf("%q should show a red half-ring", cue)
 		}
 	}
-	if got := frame(wifiFailed, setupFlash, false); got != frame(improvOpen, setupFlash, false) {
+	if got := frame(wifiFailed, setupFlash); got != frame(improvOpen, setupFlash) {
 		t.Fatal("Wi-Fi failure did not return to the open app window")
 	}
 	options.ReducedMotion = true
-	if a, b := frame(haWorking, 0, false), frame(haWorking, 200*time.Millisecond, false); a != b || count(a, 0) != 12 || a[0] != a[9] {
+	if a, b := frame(haWorking, 0), frame(haWorking, 200*time.Millisecond); a != b || count(a, 0) != 12 || a[0] != a[9] {
 		t.Fatal("reduced motion should show a steady dim working ring")
-	}
-	muted := frame(improvReady, 0, true)
-	if count(muted, 0) != 12 || count(muted, 1) != 0 || count(muted, 2) != 0 {
-		t.Fatal("mute is not steady full red")
-	}
-	for _, cue := range []setupCue{wifiConnected, pairingOpen, pairingComplete, wifiFailed, pairingTimeout, appFailed} {
-		if frame(cue, 0, true) != muted || frame(cue, setupFlash, true) != muted {
-			t.Fatalf("%q obscured mic mute", cue)
-		}
 	}
 }

@@ -86,7 +86,7 @@ func ringMode(s presentation.State) string {
 		(s.Alert || (s.Output.Owner == "alert" && (s.Output.State == "playing" || s.Output.State == "draining"))):
 		return "alert"
 	case s.Muted:
-		return "privacy"
+		return "idle" // The hardware button shows mute; suppressed capture is not a fault.
 	case !s.Connected || !s.CaptureReady:
 		return "unavailable"
 	case s.Inhibited:
@@ -126,18 +126,8 @@ func RingFrame(s presentation.State, level float64, elapsed time.Duration, optio
 	}
 	_, cap := ringDrive(s, options)
 	still := options.ReducedMotion || s.Night != "off"
-	if mode == "privacy" {
-		for i := range 12 {
-			frame[i*3] = byte(max(8, cap)) // No blackout of software privacy.
-		}
-		return frame
-	}
 	phase := max(0, elapsed.Seconds())
 	for i := range 12 {
-		if mode == "alert" && s.Muted && (i == 3 || i == 9) {
-			frame[i*3] = byte(max(8, cap)) // Keep the mic privacy cue visible while ringing.
-			continue
-		}
 		color, intensity := [3]float64{1, .45, .02}, .55
 		switch mode {
 		case "monitor":
@@ -242,7 +232,7 @@ func (r *ringRenderer) update(s presentation.State, mic captureReading, now time
 	frame := RingFrame(s, r.level, now.Sub(r.entered), options)
 	if r.volume != nil {
 		v := r.volume()
-		if mode == "privacy" || mode == "unavailable" || mode == "alert" || mode == "monitor" || s.Inhibited {
+		if s.Muted || mode == "unavailable" || mode == "alert" || mode == "monitor" || s.Inhibited {
 			// Never replay feedback that was hidden by privacy, a fault, Stop
 			// or an alert after that higher-priority condition clears.
 			r.volumeDismissed = v.at

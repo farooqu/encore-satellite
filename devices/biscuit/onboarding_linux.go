@@ -97,10 +97,7 @@ type setupEvent struct {
 	at  time.Time
 }
 
-func (e setupEvent) frame(now time.Time, muted bool, options RingOptions) [36]byte {
-	if muted {
-		return RingFrame(presentation.State{Muted: true}, 0, 0, options)
-	}
+func (e setupEvent) frame(now time.Time, options RingOptions) [36]byte {
 	var frame [36]byte
 	_, cap := ringDrive(presentation.State{}, options)
 	level := max(2, cap/4)
@@ -175,8 +172,8 @@ func (e setupEvent) frame(now time.Time, muted bool, options RingOptions) [36]by
 }
 
 // A setup transition publishes the latest cue without waiting on ALSA or sysfs.
-// A new cue cancels stale speech. The independent ring worker can show privacy
-// or countdown changes even while the speaker is busy.
+// A new cue cancels stale speech. The independent ring worker can show setup
+// transitions even while the speaker is busy.
 type setupFeedback struct {
 	mu     sync.Mutex
 	event  setupEvent
@@ -228,7 +225,7 @@ func (f *setupFeedback) speak(ctx context.Context, play func(context.Context, se
 	}
 }
 
-func startSetupFeedback(parent context.Context, muted func() bool) (*setupFeedback, func()) {
+func startSetupFeedback(parent context.Context) (*setupFeedback, func()) {
 	ctx, cancel := context.WithCancel(parent)
 	f := &setupFeedback{wake: make(chan struct{}, 1)}
 	var workers sync.WaitGroup
@@ -255,7 +252,7 @@ func startSetupFeedback(parent context.Context, muted func() bool) (*setupFeedba
 				if !ring.written {
 					_ = os.WriteFile(ringPath+"boot_animation", []byte("0"), 0644)
 				}
-				if err := ring.writeFrame(e.frame(now, muted(), options)); err != nil {
+				if err := ring.writeFrame(e.frame(now, options)); err != nil {
 					log.Printf("dot: setup ring: %v", err)
 					return
 				}
@@ -271,10 +268,10 @@ func writeScaledRing(frame []byte) error {
 
 // Startup already failed. Allow the terminal cue to play before exiting; no
 // setup, listener, or readiness transition waits for an announcement.
-func reportSetupStartupFailure(ctx context.Context, muted func() bool) {
+func reportSetupStartupFailure(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, setupSpeechLimit)
 	defer cancel()
-	f, stop := startSetupFeedback(ctx, muted)
+	f, stop := startSetupFeedback(ctx)
 	defer stop()
 	f.emit(appFailed)
 	<-ctx.Done()

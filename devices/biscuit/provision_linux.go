@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/farooqu/encore-satellite/core/improv"
-	"github.com/farooqu/encore-satellite/platforms/linux"
 	"github.com/farooqu/encore-satellite/platforms/linux/input"
 	"github.com/farooqu/encore-satellite/platforms/linuxble/bluez"
 )
@@ -168,11 +167,7 @@ func PrepareNetwork(ctx context.Context, c Config) error {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
-		gate := linux.NewPrivacy(func() (bool, error) { return linux.ReadPrivacy(privacyState) })
-		feedback, stopFeedback := startSetupFeedback(ctx, func() bool {
-			muted, _ := gate.Check(nil)
-			return muted
-		})
+		feedback, stopFeedback := startSetupFeedback(ctx)
 		defer stopFeedback()
 		generation, err := os.ReadFile("/run/encore/bluetooth-ready")
 		if err != nil {
@@ -197,9 +192,6 @@ func PrepareNetwork(ctx context.Context, c Config) error {
 					if err != nil {
 						cancel() // A lost Action button is not healthy user waiting.
 						return
-					}
-					if e.Type == input.EvKey && e.Code == 113 && e.Value == 1 {
-						gate.Inhibit(500 * time.Millisecond) // Same driver-report lag as the app.
 					}
 					if e.Type == input.EvKey && e.Code == 138 && e.Value == 1 {
 						select {

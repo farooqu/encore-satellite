@@ -282,8 +282,9 @@ tested software semantics, not verification of physical brightness or acoustics.
 The kernel owns the physical mute latch and button light. Encore never toggles
 it again on receiving the event; it allows 500 ms for the driver's delayed state
 report and fails closed on an unreadable privacy state. Capture rechecks that
-state, and unmute does not resume stopped music. The ring reflects privacy with
-priority over voice/timers. No code reads the unsafe `power_button_state` node.
+state, and unmute does not resume stopped music. The physical button light is
+the mute indicator; the ring does not add a mute overlay to timers or setup.
+No code reads the unsafe `power_button_state` node.
 
 Like [Voice PE at `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L270-L297),
 an idle mute/unmute keeps the native voice connection. Biscuit rewinds ALSA to
@@ -311,8 +312,8 @@ tentative wake is dimmer and steady. Processing has a blue rotating intensity
 crest with a bounded secondary server-speaker RGB accent. Queued response text
 is steady lilac; only successful local playback and its drain pulse together.
 The pulse indicates playback ownership, not measured speaker amplitude.
-Alerts swell more slowly in amber. Privacy/fail-closed input suppression is
-steady red and wins over every other state. Healthy ready idle is off.
+Alerts swell more slowly in amber, including while muted. Muted input does not
+show a voice cue or a capture fault on the ring. Healthy ready idle is off.
 
 Disconnected, failed output, missing/stale capture, errors and idle without an
 armed ordinary wake model use steady amber, not an invented readiness or network
@@ -349,8 +350,8 @@ current and caps channels at 8. Unknown/missing night state instead caps the
 selected brightness at **50% of the stock curve** (current selector 2, PWM 192
 at that endpoint), while respecting lower user settings. Both confirmed night
 and unknown stop decorative motion; reduced motion does so independently.
-Brightness cannot black out privacy: red retains a floor of 8. Changing current
-blanks the old frame before applying the new drive to avoid a transient flash;
+These brightness settings do not control the kernel-owned mute light. Changing
+current blanks the old frame before applying the new drive to avoid a flash;
 failed writes propagate without marking the requested output applied.
 Stock LED thermal clamping is **not reproduced**; board current/temperature and
 comfort remain unqualified, and this local change requires a separately approved

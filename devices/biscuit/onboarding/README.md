@@ -49,10 +49,9 @@ starts only when the bootstrap API is listening and advertised. Completion
 requires the saved key, the advertised encrypted API, and normal runtime
 readiness. Expiry returns to that stage's Action cue, without changing the
 one-minute Improv or two-minute Home Assistant authorization windows. Setup
-does not use white. A short red half-ring indicates failure; steady full-ring
-mic mute remains the fallback until the kernel-owned mute button light is
-qualified on hardware, and unreadable privacy state still fails closed.
-Setup speech never opens capture. The
+does not use white. A short red half-ring indicates failure. Mute uses the
+kernel-owned button light and does not change setup ring cues. An unreadable
+privacy state still fails closed, and setup speech never opens capture. The
 completion clip uses the existing session announcement lane and may be
 suppressed by mic mute or other output ownership; an already paired boot does
 not replay onboarding. Feedback is best effort and newer prompts can interrupt
@@ -60,16 +59,20 @@ stale ones.
 
 The [Voice PE firmware at `8ba314e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/devices/voice-pe.yaml#L807-L849)
 puts Improv twinkle ahead of its other LED states and changes its startup
-color when Wi-Fi connects. Biscuit keeps these milestones distinct too, but
-gives steady mute priority over setup effects: its short red fault indication
-must not be mistaken for, or obscure, the hardware mute indication. Biscuit's
-Action-gated ESPHome bootstrap is separate from Incubator voice readiness.
-This is a firmware source comparison, not an observation on a Voice PE device.
+color when Wi-Fi connects. Its [`Muted` effect](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/devices/voice-pe.yaml#L1596-L1613)
+uses two red ring LEDs, and its timer effect overlays those LEDs while muted.
+Biscuit instead uses the dedicated
+hardware mute button light so the ring can show setup and timer cues without
+obscuring mute, and ring red can signal a setup failure. Biscuit's Action-gated
+ESPHome bootstrap is separate from Incubator voice readiness. This is a firmware
+source comparison; the standalone mute light still needs bench verification.
 
 On a clean install of the signed seed, keep the Improv client connected after
 it reads Success/Result. Check the Wi-Fi cue, Dot-initiated disconnect, and HA
 ready cue on that same boot. Verify no bootstrap listener before a new Action
 press, then check HA discovery, encrypted reconnect, and the completion cue.
 Exercise bad Wi-Fi credentials and a pairing timeout/retry; check the red
-half-ring when unmuted and steady full red throughout setup when muted. Also
+half-ring in both mute states. Check that the mic button light tracks the
+hardware mute latch during setup, idle, and a ringing timer, that it remains
+visible next to active ring cues, and that muted audio is not delivered. Also
 reboot with the saved credentials and confirm no unsolicited prompts.

@@ -55,13 +55,12 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 	_ = os.Remove(ReadyPath)
 	defer os.Remove(ReadyPath)
 	gate := linux.NewPrivacy(func() (bool, error) { return linux.ReadPrivacy(privacyState) })
-	mutedNow := func() bool { muted, _ := gate.Check(nil); return muted }
 	_, keyErr := os.Stat(KeyPath)
 	onboarding := errors.Is(keyErr, os.ErrNotExist)
 	startupComplete := false
 	defer func() {
 		if onboarding && !startupComplete && runErr != nil && parent.Err() == nil && wlanIPv4() != nil {
-			reportSetupStartupFailure(parent, mutedNow)
+			reportSetupStartupFailure(parent)
 		}
 	}()
 	if err := syscall.Sethostname([]byte(c.Name)); err != nil {
@@ -130,7 +129,7 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 	for _, d := range devices {
 		start(func() error { return buttons(ctx, d, gate, buttonsAudio.Load, apiAction) })
 	}
-	feedback, stopFeedback := startSetupFeedback(ctx, mutedNow)
+	feedback, stopFeedback := startSetupFeedback(ctx)
 	defer stopFeedback()
 	start(func() error {
 		t := time.NewTicker(50 * time.Millisecond)
@@ -226,7 +225,7 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 	}
 	ring := &ringRenderer{volume: player.volumeFeedback, write: writeScaledRing}
 	if onboarding {
-		err = ring.writeFrame(finishing.frame(time.Now(), muted, ringPolicy.snapshot()))
+		err = ring.writeFrame(finishing.frame(time.Now(), ringPolicy.snapshot()))
 	} else {
 		err = ring.update(engine.Snapshot(), captureReading{}, time.Now(), ringPolicy.snapshot())
 	}
@@ -328,15 +327,14 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 				}
 				cue := completeCue.Load()
 				if onboarding && cue == nil {
-					if e := ring.writeFrame(finishing.frame(now, state.Muted || mutedNow(), ringPolicy.snapshot())); e != nil {
+					if e := ring.writeFrame(finishing.frame(now, ringPolicy.snapshot())); e != nil {
 						return e
 					}
 					continue
 				}
 				if cue != nil && now.Sub(cue.at) < setupFlash {
-					muted := state.Muted || mutedNow()
-					if mode := ringMode(state); muted || mode == "idle" || mode == "unavailable" || mode == "queued" || mode == "output" && state.Output.Owner == "announcement" {
-						if e := ring.writeFrame(cue.frame(now, muted, ringPolicy.snapshot())); e != nil {
+					if mode := ringMode(state); mode == "idle" || mode == "unavailable" || mode == "queued" || mode == "output" && state.Output.Owner == "announcement" {
+						if e := ring.writeFrame(cue.frame(now, ringPolicy.snapshot())); e != nil {
 							return e
 						}
 						continue
