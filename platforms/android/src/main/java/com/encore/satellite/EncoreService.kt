@@ -34,6 +34,7 @@ class EncoreService : Service() {
     val state = mutable.asStateFlow()
     private lateinit var audio: AudioIo
     private var runtime: Runtime? = null
+    private var deviceOwnerAdb: DeviceOwnerAdb? = null
     private var updates: ApkUpdates? = null
     lateinit var bluetooth: BluetoothHost
         private set
@@ -87,6 +88,9 @@ class EncoreService : Service() {
         }
             .onSuccess {
                 runtime = it
+                if (isEncoreDeviceOwner()) {
+                    deviceOwnerAdb = DeviceOwnerAdb(this, it::adbChanged).also(it::configureAdb)
+                }
                 bluetooth.attach(it)
                 mutable.value = mutable.value.copy(name = it.name(), espHomeFriendlyName = it.espHomeFriendlyName())
                 updates = ApkUpdates(this, it, scope)
@@ -141,6 +145,10 @@ class EncoreService : Service() {
     }
 
     override fun onBind(intent: Intent): IBinder = binder
+
+    fun requestUpdate(install: Boolean) {
+        runtime?.let { updates?.requestUpdate(it.updateChannel(), it.updateGeneration(), install) }
+    }
 
     fun monitorScreenVisible(visible: Boolean) {
         monitorScreenVisible = visible
@@ -498,7 +506,14 @@ class EncoreService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
-    override fun onDestroy() { unregisterReceiver(musicRoute); shutdown(); scope.cancel(); audio.release(); super.onDestroy() }
+    override fun onDestroy() {
+        unregisterReceiver(musicRoute)
+        deviceOwnerAdb?.close()
+        shutdown()
+        scope.cancel()
+        audio.release()
+        super.onDestroy()
+    }
 }
 
 /** Desired playback is not a focus grant. Only a new intent retries a lost/denied grant. */

@@ -73,6 +73,9 @@ data class EncoreState(
     val espHomeFriendlyName: String = "",
     val timers: List<TimerCountdown> = emptyList(),
     val ring: RingingAlert? = null,
+    val updateStatus: String = "",
+    val updateBusy: Boolean = false,
+    val updateAvailable: Boolean = false,
 ) {
     val needsHomeAssistantSetup: Boolean get() = esphome == "unpaired" || esphome == "waiting" || esphome == "expired"
     val alertVisible: Boolean get() = running && connected && (!inhibited || muted) &&
@@ -161,6 +164,8 @@ data class EncoreState(
                 night = voice.optString("night").takeIf { it in setOf("on", "off") } ?: "unknown",
                 speakerName = if (attributedTurn) name else "", speakerRGB = if (attributedTurn) colors else emptyList(),
                 esphome = data.optString("esphome"),
+                updateStatus = data.optString("update_status"), updateBusy = data.optBoolean("update_busy"),
+                updateAvailable = data.optBoolean("update_available"),
                 reload = data.getInt("reload"), problem = data.getString("problem").ifEmpty { previous.problem })
         }
     }

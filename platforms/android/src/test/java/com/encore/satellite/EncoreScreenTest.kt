@@ -288,6 +288,39 @@ class EncoreScreenTest {
         compose.runOnIdle { assertTrue((42L to false) in visibility) }
     }
 
+    @Test fun firmwareSettingsCheckAndInstallAreSeparateExplicitActions() {
+        val state = mutableStateOf(ready())
+        val requests = mutableListOf<Boolean>()
+        compose.setContent {
+            EncoreScreen(state.value, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {}, onUpdateRequest = { requests += it })
+        }
+        revealDock()
+        compose.onNodeWithTag("open-settings").performClick()
+        val check = compose.onNodeWithText("Check for updates")
+        val install = compose.onNodeWithText("Install update")
+        check.performScrollTo().assertIsEnabled()
+        install.assertDoesNotExist()
+        compose.onNodeWithText("Review downloaded update").performScrollTo().assertIsDisplayed()
+        capture("android-firmware-check")
+        check.performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(false), requests)
+            state.value = state.value.copy(updateAvailable = true, updateStatus = "Update available")
+        }
+        install.performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Review downloaded update").performScrollTo().assertIsDisplayed()
+        capture("android-firmware-offer")
+        compose.runOnIdle { assertEquals(listOf(false), requests) }
+        install.performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(false, true), requests)
+            state.value = state.value.copy(updateBusy = true, updateStatus = "Installing verified APK; waiting for Android")
+        }
+        check.assertIsNotEnabled()
+        install.assertIsNotEnabled()
+        capture("android-firmware-installing")
+    }
+
     @Test fun idleDockAppearsOnlyOnTapAndHidesAfterInactivity() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(ready())

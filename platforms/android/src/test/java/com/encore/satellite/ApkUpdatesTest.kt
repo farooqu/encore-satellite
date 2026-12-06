@@ -2,6 +2,8 @@ package com.encore.satellite
 
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -11,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import com.encore.engine.mobile.Mobile
 import com.encore.engine.mobile.Runtime
@@ -43,7 +46,7 @@ class ApkUpdatesTest {
     @Test fun stoppedWorkerRejectsLateResultsAndCanRestart() = exerciseStop(false)
     @Test fun parentCancellationClosesSynchronousFetchAndRejectsLateResults() = exerciseStop(true)
 
-    @Test @Config(sdk = [34]) fun commitsOnlyEligibleExplicitInstallsAndTracksAndroidResults() {
+    @Test @Config(sdk = [29, 34]) fun commitsOnlyEligibleExplicitInstallsAndTracksAndroidResults() {
         val context = RuntimeEnvironment.getApplication()
         val pm = shadowOf(context.packageManager)
         val sessions = context.packageManager.packageInstaller
@@ -95,7 +98,8 @@ class ApkUpdatesTest {
         }
         fun deliver(id: Int, reportedId: Int, status: Int) {
             val callback = PendingIntent.getBroadcast(context, id, Intent(context, ApkInstallReceiver::class.java)
-                .setData(Uri.parse("encore-install:$id")), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_MUTABLE)
+                .setData(Uri.parse("encore-install:$id")), PendingIntent.FLAG_NO_CREATE or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
             assertNotNull("Session must persist an explicit callback", callback)
             callback!!.send(context, 0, Intent().putExtra(PackageInstaller.EXTRA_SESSION_ID, reportedId)
                 .putExtra(PackageInstaller.EXTRA_STATUS, status).putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "test installer failure"))
@@ -115,6 +119,22 @@ class ApkUpdatesTest {
             awaitStatus("Downloaded and verified")
             assertTrue(sessions.mySessions.isEmpty())
             pm.setCanRequestPackageInstalls(true)
+            if (Build.VERSION.SDK_INT < 31) {
+                request() // Unmanaged Android 10 still requires local review even with both approvals.
+                awaitStatus("Downloaded and verified")
+                assertTrue(sessions.mySessions.isEmpty())
+                install.preferences.edit().remove("remote_install").commit()
+                pm.setCanRequestPackageInstalls(false)
+                shadowOf(context.getSystemService(DevicePolicyManager::class.java))
+                    .setDeviceOwner(ComponentName(context, EncoreDeviceAdminReceiver::class.java))
+                assertTrue(install.canInstall)
+                assertFalse(install.offersRemoteInstallSettings)
+                updater.stop()
+                UpdateRuntimeShadow.statuses.clear()
+                updater.start()
+                awaitStatus("Downloaded and verified")
+                assertTrue("Managed startup must not replay a pending APK", sessions.mySessions.isEmpty())
+            }
             UpdateRuntimeShadow.statuses.clear()
             updater.requestUpdate("dev", 4, false)
             awaitStatus("Downloaded and verified")

@@ -127,7 +127,7 @@ class ApkUpdates(private val context: Context, private val runtime: Runtime, pri
                     release.put("selection_generation", generation)
                     release.put("installed_core_version", BuildConfig.CORE_VERSION)
                     validateAPK(context, release)
-                    if (Build.VERSION.SDK_INT >= 31 && installer.canInstall) {
+                    if (installer.canInstall) {
                         nativeRelease = release
                         session = installer.stage(release)
                     }
@@ -148,7 +148,7 @@ class ApkUpdates(private val context: Context, private val runtime: Runtime, pri
                         retainPending(release)
                     }
                     val id = session
-                    if (Build.VERSION.SDK_INT >= 31 && id != null && release != null && installer.canInstall) {
+                    if (id != null && release != null && installer.canInstall) {
                         installer.commit(id, release)
                         session = null // Android owns the committed session now.
                         publishAttempt(channel, generation)
@@ -310,7 +310,7 @@ class UpdateActivity : Activity() {
             enrolling = savedInstanceState?.getBoolean("enrolling") == true
             return
         }
-        if (intent.getBooleanExtra(REMOTE_SETTINGS, false) && installer.supported) {
+        if (intent.getBooleanExtra(REMOTE_SETTINGS, false) && installer.offersRemoteInstallSettings) {
             showRemoteSettings()
             return
         }
@@ -318,7 +318,7 @@ class UpdateActivity : Activity() {
         val release = runCatching { JSONObject(checkNotNull(request)) }.getOrNull()
         val attempt = installer.attempt
         val dialog = AlertDialog.Builder(this).setOnCancelListener { finish() }
-        if (installer.supported) dialog.setNeutralButton("Remote installs") { _, _ -> showRemoteSettings() }
+        if (installer.offersRemoteInstallSettings) dialog.setNeutralButton("Remote installs") { _, _ -> showRemoteSettings() }
         if (attempt?.installBusy == true && !installer.installed(attempt)) {
             dialog.setTitle("Encore APK update").setMessage(attempt.getString("status"))
                 .setPositiveButton("Close") { _, _ -> finish() }.show()

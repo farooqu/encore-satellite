@@ -30,7 +30,9 @@ builds use the shared source-derived version; local builds default to the versio
 in `release/targets.json`. The downloaded APK's actual core metadata must match
 its signed feed entry.
 
-Choose **Install** on the **Firmware update** entity. Encore rechecks the selected channel, downloads to private
+Choose **Install** on the Home Assistant **Firmware update** entity, or choose
+**Check for updates** and then **Install update** in Encore's **Satellite settings → Firmware updates**
+while the satellite is running. Encore rechecks the selected channel, downloads to private
 storage, verifies size/SHA-256, and independently checks the APK package name,
 versionCode/versionName and signer against both metadata and the installed app.
 Changing channel before handing the APK to Android discards the request. A persisted
@@ -41,17 +43,22 @@ check/request again against the new semantic-version floor.
 Content-addressed files prevent a later download replacing the bytes in an
 installer's URI. Only individually granted APK URIs leave private storage.
 
-On Android 12+, the tablet owner can open **Settings → Review downloaded update →
+When Encore is Android's device owner, an explicit **Install** is approval for
+the verified `PackageInstaller` session, including on Android 10. There is no
+separate opt-in. Android determines whether the session needs confirmation;
+Encore only sends the `USER_ACTION_NOT_REQUIRED` hint on Android 12 or later.
+
+On unmanaged Android 12+, the tablet owner can open **Settings → Review downloaded update →
 Remote installs → Enable** in Encore and grant Android's **Allow from this source**
 if needed. Opt-in is off by default and never replays a download. A subsequent
-explicit HA **Install** request can commit a `PackageInstaller` self-update with
-no second tap if Android permits. Check for updates, scheduled checks and channel
-changes never commit an install. Opt-out or revoked source permission returns
+explicit **Install** request can commit a `PackageInstaller` self-update with
+no second tap if Android permits. Neither manual nor periodic checks, startup,
+nor channel changes install anything. Opt-out or revoked source permission returns
 future requests to local review; an already committed session belongs to Android.
 
 If Android requires confirmation, Encore releases the unattended session and
-offers the same verified APK through the local installer. Older Android versions
-and devices without both approvals use local review from the start. Tap the
+offers the same verified APK through the local installer. Unmanaged devices
+without the required Android version and approvals use local review from the start. Tap the
 notification or **Settings → Review downloaded update**; approve the source if
 needed, then approve the Android installer. No remote request opens an Activity.
 Notification permission is optional. A failure or cancellation does not advance

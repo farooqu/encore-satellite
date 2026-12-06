@@ -59,6 +59,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     onMuted: (Boolean) -> Unit, noiseKey: () -> String,
     musicToken: () -> String, onMusicEnable: (String?) -> Unit, onMusicDisconnect: () -> Unit,
     onMusicCommand: (String) -> Unit, onDismiss: () -> Unit, onUpdate: () -> Unit = {},
+    onUpdateRequest: (Boolean) -> Unit = {},
     onBluetooth: () -> Unit = {},
     reducedMotion: Boolean = systemReducedMotion(),
     onMonitorOverlay: (Long, Boolean) -> Unit = { _, _ -> },
@@ -244,7 +245,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                         if (choosing != null) DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
                             dashboardAuth, ::closePicker) { saveDisplay(choosing, it); closeSettings() }
                         else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
-                            dashboardAuth, onChooseHome, onNotificationSettings, { closeSettings(); onSetup() }, onMusicRevoke, ::closeSettings,
+                            onUpdateRequest, dashboardAuth, onChooseHome, onNotificationSettings, { closeSettings(); onSetup() }, onMusicRevoke, ::closeSettings,
                             displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) })
                     }
                 }
@@ -555,7 +556,8 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
 
 @Composable private fun SettingsContent(state: EncoreState, noiseKey: () -> String,
     musicToken: () -> String, onMusicEnable: (String?) -> Unit, onMusicDisconnect: () -> Unit,
-    onMusicCommand: (String) -> Unit, onUpdate: () -> Unit, onBluetooth: () -> Unit, auth: DashboardAuth?,
+    onMusicCommand: (String) -> Unit, onUpdate: () -> Unit, onBluetooth: () -> Unit,
+    onUpdateRequest: (Boolean) -> Unit, auth: DashboardAuth?,
     onChooseHome: () -> Unit, onNotificationSettings: () -> Unit, onSetup: () -> Unit, onMusicRevoke: () -> Unit, close: () -> Unit,
     displayOrigin: String, displayPages: List<DashboardPage>, chooseDashboards: (String) -> Unit,
     updateDashboards: (List<DashboardPage>) -> Unit) {
@@ -583,6 +585,21 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                 SettingsAction("Choose Home app", "Set which app opens when you press Home.") { close(); onChooseHome() }
                 SettingsAction("Manage notifications") { close(); onNotificationSettings() }
                 SettingsAction("Bluetooth proxy", onClick = onBluetooth)
+            }
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Device ownership", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                DeviceOwnerSettings()
+            }
+            HorizontalDivider()
+            Column {
+                Text("Firmware updates", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text(if (state.running) state.updateStatus.ifBlank { "Not checked yet" } else "Start the satellite to check for updates.",
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = state.running && !state.updateBusy, onClick = { onUpdateRequest(false) }) { Text("Check for updates") }
+                if (state.running && state.updateAvailable) {
+                    TextButton(enabled = !state.updateBusy, onClick = { onUpdateRequest(true) }) { Text("Install update") }
+                }
                 SettingsAction("Review downloaded update", onClick = onUpdate)
             }
             HorizontalDivider()

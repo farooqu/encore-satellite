@@ -36,6 +36,89 @@ Open Encore and follow [first-run setup](#set-up-the-app). Pair with Home
 Assistant before connecting Incubator. Test **Talk** before setting up a
 dashboard, changing the Android Home app, or enabling remote installs.
 
+## Optional device-owner enrollment
+
+A normal APK install does not enroll the device. On a dedicated device you own,
+Encore can instead be provisioned directly as Android's **device owner** (fully
+managed device). This does not use Kiosk Satellite or transfer ownership from
+another app. Encore does not change the Home app or enable debugging during
+enrollment. Device ownership is device-wide and generally requires a factory
+reset to undo; back up the device before choosing to enroll or reset it.
+
+### Enroll from Android setup
+
+Use a new or factory-reset device whose setup wizard supports Android Enterprise
+QR provisioning for a fully managed device. The device must be able to download
+the correct ARM APK from a trusted HTTPS URL without signing in. Use an APK that
+includes the device-owner feature and verify its published digest before using it.
+No Google management service or enrollment token is required by Encore.
+
+1. Compute the URL-safe Base64 SHA-256 checksum of the **APK file**, not of its
+   signing certificate: `openssl dgst -sha256 -binary encore-android.apk | openssl base64 -A | tr '+/' '-_' | tr -d '='`.
+2. Replace the placeholders below with that checksum and the immutable HTTPS
+   download URL. Encode the resulting JSON as a QR code on a separate screen.
+   For a debug APK use `com.encore.satellite.incubator.dev` on the left of `/`;
+   the receiver class on the right is the same in both builds.
+
+   ```json
+   {
+     "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.encore.satellite.incubator/com.encore.satellite.EncoreDeviceAdminReceiver",
+     "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "https://example.org/encore-android.apk",
+     "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": "APK_SHA256_BASE64URL",
+     "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED": true
+   }
+   ```
+
+3. Before completing initial setup, open the setup wizard's provisioning scanner
+   (often six taps on the welcome screen), scan the QR code, and review and
+   approve Android's management prompt. If the firmware lacks that flow or
+   rejects enrollment, Encore cannot grant itself ownership. If the firmware
+   permits sideloading, you can still install Encore normally without owner features.
+
+### Verify ownership and debugging controls
+
+Open **Satellite settings → Device ownership**. The screen reports whether
+Android recognizes this installation of Encore as device owner. Only as owner
+can you request **Turn on USB debugging** or **Turn off USB debugging**. Encore
+reads the Android setting back after the request and reports a rejected or
+unconfirmed change. An OEM restriction or an Android debugging restriction may
+prevent it. Turning USB debugging off can disconnect your only ADB session;
+make sure you can operate the device locally before testing it. Computer
+authorization stays with Android.
+
+After pairing with Home Assistant, Encore exposes independent **USB ADB** and
+**Wireless ADB** ESPHome configuration switches where supported. They require
+Encore to be device owner and a paired, encrypted ESPHome connection. On first
+owner startup Encore initializes each supported transport to Off before exposing
+it. This can disconnect an existing ADB session. Later requests use Android's
+actual setting, not a preference replayed at boot. Wireless ADB requires Android
+11 or newer and firmware that exposes Android's secure Wireless debugging
+setting. Android still controls network approval and computer pairing. No
+legacy TCP ADB listener or boot persistence is configured.
+
+For development only, Android also provides `dpm set-device-owner` on eligible
+account-free test devices with ADB already authorized, no other users or work
+profiles, and no existing owner. After installing the debug APK on a disposable
+device, use the following, then confirm the owner in Encore. This does not test
+the setup wizard's QR flow.
+
+```sh
+adb -s "$TABLET_SERIAL" shell dpm set-device-owner \
+  com.encore.satellite.incubator.dev/com.encore.satellite.EncoreDeviceAdminReceiver
+```
+
+For an end-to-end policy check, verify a normal install has no debugging control,
+enroll, then use Encore locally to turn USB debugging off and back on. Verify the
+USB host disconnects when off and can reconnect and authorize when on; the
+setting alone is not proof of a working USB connection. A QR test also needs to
+complete factory-fresh setup and confirm Android assigned Encore as the owner.
+
+Android 10 does not have the standard Wireless debugging switch. Wireless ADB
+boot persistence is a separate firmware capability. Enrollment, USB policy
+behavior, and managed updates on Meta Portal Android 10 build `3051392000021050`
+remain unverified. These instructions are not a reason to reset a Portal
+expecting any of them to work.
+
 ## Optional illuminance
 
 The service discovers an actual Android `Sensor.TYPE_LIGHT` at startup. Only
@@ -87,12 +170,14 @@ The separate [signing/update foundation](../../release/android-updates.md) adds
 APK CI checks, an explicitly gated signed-candidate workflow, authenticated
 stable/dev feeds, a persistent ESPHome **Update channel** dropdown, available-update
 reporting and an install request. Changing channel only changes subsequent checks;
-it never installs or downgrades. Feeds/keys are not provisioned by default. On
-Android 12+, opt in under **Settings → Device setup → Remote install settings**
-and allow APKs from Encore in Android Settings. After setup, only an explicit
-Home Assistant **Install** request can start a native self-update. If Android
-requires confirmation or native updates are off or unavailable, use the Settings
-review action or update notification. See [Android updates](../../release/android-updates.md)
+it never installs or downgrades. Feeds/keys are not provisioned by default.
+With the satellite running, use **Settings → Firmware updates → Check for updates**
+and then **Install update**, or choose **Install** from Home Assistant. If Encore
+is device owner, that explicit action is the only approval Encore requires;
+Android can still require local confirmation. Unmanaged Android 12+ still needs
+**Remote install settings** opt-in and Android source approval for an unattended
+session. Otherwise use **Review downloaded update** or the update notification
+to confirm through Android. See [Android updates](../../release/android-updates.md)
 for checks and restart behavior. Debug and production identities and signing keys
 are not interchangeable.
 

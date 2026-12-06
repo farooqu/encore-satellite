@@ -17,7 +17,8 @@ import androidx.compose.ui.unit.dp
 internal enum class SetupStage { NEW, CORE, MUSIC, BLUETOOTH, EXTRAS, DONE }
 internal enum class SetupStep { MICROPHONE, NOTIFICATIONS, PAIR, VOICE, MUSIC, BLUETOOTH, EXTRAS }
 
-internal data class AndroidSetupStatus(val notifications: Boolean = false, val home: Boolean? = null, val remoteInstalls: String? = null)
+internal data class AndroidSetupStatus(val notifications: Boolean = false, val home: Boolean? = null,
+    val remoteInstalls: String? = null, val managedUpdates: Boolean = false)
 
 // Readiness is not a turn phase. Keep live turn labels in the existing voice dock.
 internal val EncoreState.voiceReadiness: String get() = when {
@@ -139,9 +140,12 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
                     })
                     TextButton(onClick = onChooseHome) { Text("Choose Home app") }
                     HorizontalDivider()
-                    SetupHeading("Advanced · Remote installs")
-                    SetupText(if (android.remoteInstalls == null) "This Android version uses local install review. Checking for updates never installs them."
-                        else "${android.remoteInstalls}. An explicit Install request in Home Assistant may install a verified update if Android allows it. Checking for updates never installs them.")
+                    SetupHeading("Advanced · Updates")
+                    SetupText(when {
+                        android.managedUpdates -> "Choose Install in Encore Settings or Home Assistant to approve a verified update. Android may still ask for confirmation. Checking never installs updates."
+                        android.remoteInstalls == null -> "This Android device uses local install review. Checking for updates never installs them."
+                        else -> "${android.remoteInstalls}. An explicit Install request in Home Assistant may install a verified update if Android allows it. Checking for updates never installs them."
+                    })
                     if (android.remoteInstalls != null) TextButton(onClick = onRemoteInstalls) { Text("Remote install settings") }
                     Button(onClick = onDone) { Text("Done") }
                 }

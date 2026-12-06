@@ -1,6 +1,7 @@
 package com.encore.satellite
 
 import android.Manifest
+import android.app.admin.DevicePolicyManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
@@ -124,6 +125,25 @@ class AndroidHomeTest {
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.onNodeWithText("Finish setup").performScrollTo().assertIsDisplayed()
             selected.performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test @Config(sdk = [29]) fun managedSetupDoesNotAskForRemoteInstallOptIn() {
+        val app = RuntimeEnvironment.getApplication()
+        val android = shadowOf(app)
+        android.declareComponentUnbindable(ComponentName(app, EncoreService::class.java))
+        android.setUnbindServiceCallsOnServiceDisconnected(false)
+        shadowOf(app.getSystemService(DevicePolicyManager::class.java))
+            .setDeviceOwner(ComponentName(app, EncoreDeviceAdminReceiver::class.java))
+        app.getSharedPreferences("setup", Context.MODE_PRIVATE).edit().putString("stage", SetupStage.EXTRAS.name).commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Choose Install in Encore Settings or Home Assistant", substring = true)
+                .performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Remote install settings").assertDoesNotExist()
+            val directory = File("build/reports/screenshots").also { it.mkdirs() }
+            compose.onAllNodes(isRoot()).onLast().captureRoboImage(File(directory, "android-managed-update-setup.png"),
+                RoborazziOptions(taskType = RoborazziTaskType.Record))
         }
     }
 

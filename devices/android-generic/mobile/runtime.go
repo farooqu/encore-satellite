@@ -63,6 +63,7 @@ type Runtime struct {
 	sendspinChanges     chan struct{}
 	sendspinStateMu     sync.Mutex
 	sendspinPairing     esphome.SendspinPairing
+	adb                 adbControls
 	announcements       *announcements.Player
 	announcementStateMu sync.Mutex
 	running             context.Context
@@ -260,6 +261,8 @@ func (r *Runtime) startPaired(ctx context.Context, key esphome.PSK) error {
 				_ = r.sendAnnouncementState(control.Broadcast)
 			case <-r.sendspinChanges:
 				_ = r.sendMusicState(control.Broadcast)
+			case <-r.adb.changes:
+				_ = r.adb.sendStates(control.Broadcast)
 			}
 		}
 	})
@@ -475,8 +478,15 @@ func (r *Runtime) Snapshot(captureReady bool) string {
 	} else if esphomeState == "" && r.config.Key == "" {
 		esphomeState = "unpaired"
 	}
+	updateStatus := r.updateStatusText
+	updateBusy, updateAvailable := false, false
+	if state := r.updateState; state != nil {
+		updateBusy = state.InProgress
+		updateAvailable = !state.MissingState && state.LatestVersion != state.CurrentVersion
+	}
 	r.mu.Unlock()
-	b, _ := json.Marshal(map[string]any{"voice": r.voice.Snapshot(captureReady), "models": r.voice.ModelCount(), "reload": rev, "problem": problem, "esphome": esphomeState})
+	b, _ := json.Marshal(map[string]any{"voice": r.voice.Snapshot(captureReady), "models": r.voice.ModelCount(), "reload": rev, "problem": problem, "esphome": esphomeState,
+		"update_status": updateStatus, "update_busy": updateBusy, "update_available": updateAvailable})
 	return string(b)
 }
 
@@ -505,7 +515,7 @@ func (r *Runtime) sensors() sensors.Sources {
 	return sensors.Sources{Illuminance: r.light, MicrophoneMuted: r.microphone.Muted}
 }
 
-func (r *Runtime) writable() controls.Bindings {
+func (r *Runtime) writable(c *esphome.Conn) controls.Bindings {
 	bindings := controls.Bindings{
 		controls.AndroidChannel.Bind(r.setUpdateChannel),
 		controls.Announcements.Bind(r.announcements.Command),
@@ -540,12 +550,15 @@ func (r *Runtime) writable() controls.Bindings {
 			controls.AndroidCheck.Bind(func(_ *esphome.Conn, _ *api.ButtonCommandRequest) error { r.requestUpdate(false); return nil }),
 		)
 	}
+	if c != nil && c.Encrypted() {
+		bindings = r.adb.bind(bindings)
+	}
 	return bindings
 }
 
 func (r *Runtime) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message) error {
 	if controls.IsCommand(msg) {
-		if handled, err := r.writable().Handle(c, msg); handled {
+		if handled, err := r.writable(c).Handle(c, msg); handled {
 			return err
 		}
 	}
@@ -554,7 +567,7 @@ func (r *Runtime) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 		if err := r.sensors().List(c.Send); err != nil {
 			return err
 		}
-		if err := r.writable().List(c.Send); err != nil {
+		if err := r.writable(c).List(c.Send); err != nil {
 			return err
 		}
 		r.mu.Lock()
@@ -589,7 +602,7 @@ func (r *Runtime) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 			}
 			states = append(states, state)
 		}
-		if err := r.writable().SendStates(c.Send, states); err != nil {
+		if err := r.writable(c).SendStates(c.Send, states); err != nil {
 			return err
 		}
 		if err := r.sendAnnouncementState(c.Send); err != nil {
@@ -597,6 +610,11 @@ func (r *Runtime) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 		}
 		if err := r.sendMusicState(c.Send); err != nil {
 			return err
+		}
+		if c.Encrypted() {
+			if err := r.adb.sendStates(c.Send); err != nil {
+				return err
+			}
 		}
 		return r.proxy.Handle(ctx, c, msg)
 	}

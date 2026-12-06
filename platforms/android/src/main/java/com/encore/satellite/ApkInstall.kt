@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
-import androidx.annotation.RequiresApi
 import org.json.JSONObject
 import java.security.DigestInputStream
 import java.security.MessageDigest
@@ -21,9 +20,10 @@ internal class ApkInstall(private val context: Context) {
 
     val preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     val attempt get() = preferences.getString("attempt", null)?.let { JSONObject(it) }
-    val supported get() = Build.VERSION.SDK_INT >= 31
+    val managed get() = context.isEncoreDeviceOwner()
+    val offersRemoteInstallSettings get() = !managed && Build.VERSION.SDK_INT >= 31
     val optedIn get() = preferences.getBoolean("remote_install", false)
-    val canInstall get() = supported && optedIn && context.packageManager.canRequestPackageInstalls()
+    val canInstall get() = managed || (Build.VERSION.SDK_INT >= 31 && optedIn && context.packageManager.canRequestPackageInstalls())
     private val installer get() = context.packageManager.packageInstaller
 
     fun record(release: JSONObject, phase: String, status: String, session: Int = -1, resume: Boolean = false) {
@@ -32,13 +32,12 @@ internal class ApkInstall(private val context: Context) {
         check(preferences.edit().putString("attempt", next.toString()).commit()) { "Could not retain install status" }
     }
 
-    @RequiresApi(31)
     fun stage(release: JSONObject): Int {
         val size = release.getLong("size")
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(size)
-            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
         try {
@@ -59,7 +58,6 @@ internal class ApkInstall(private val context: Context) {
         return id
     }
 
-    @RequiresApi(31)
     fun commit(id: Int, release: JSONObject) {
         record(release, "installing", "Installing verified APK; waiting for Android", id, resume = true)
         validateRequest(context, release)
@@ -68,7 +66,7 @@ internal class ApkInstall(private val context: Context) {
 
     private fun callback(id: Int, flags: Int): PendingIntent? = PendingIntent.getBroadcast(context, id,
         Intent(context, ApkInstallReceiver::class.java).setData(Uri.parse("encore-install:$id")),
-        PendingIntent.FLAG_MUTABLE or flags)
+        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0) or flags)
 
     fun abandon(id: Int) {
         try {
@@ -119,7 +117,7 @@ internal class ApkInstall(private val context: Context) {
     fun reconcile(previous: JSONObject) {
         // Until the running APK proves replacement, a missing session is not success.
         val phase = previous.getString("phase")
-        if (phase == "installing" && Build.VERSION.SDK_INT >= 31) {
+        if (phase == "installing") {
             val id = previous.getInt("session")
             if (installer.getSessionInfo(id)?.isSealed != true || callback(id, PendingIntent.FLAG_NO_CREATE) == null) {
                 runCatching { abandon(id) }

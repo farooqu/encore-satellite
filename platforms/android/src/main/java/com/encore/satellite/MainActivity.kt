@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
                 onMusicRevoke = { service?.revokeMusic() },
                 onDismiss = { permissionProblem = ""; service?.dismissProblem() },
                 onUpdate = { startActivity(Intent(this, UpdateActivity::class.java)) },
+                onUpdateRequest = { service?.requestUpdate(it) },
                 onBluetooth = { startActivity(Intent(this, BluetoothActivity::class.java)) },
                 onChooseHome = { openAndroidSettings(Settings.ACTION_HOME_SETTINGS) },
                 onNotificationSettings = { openAndroidSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS, extras = Bundle().apply { putString(Settings.EXTRA_APP_PACKAGE, packageName) }) },
@@ -174,11 +175,11 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         androidSetup = AndroidSetupStatus(notificationsAllowed, home,
-            if (!installer.supported) null else when {
+            if (!installer.offersRemoteInstallSettings) null else when {
                 installer.canInstall -> "On · Android allows this source"
                 installer.optedIn -> "Paused · Android source approval needed"
                 else -> "Off"
-            })
+            }, managedUpdates = installer.managed)
     }
 
     private fun hasMicrophonePermission() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
