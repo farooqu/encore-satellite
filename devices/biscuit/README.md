@@ -285,6 +285,14 @@ report and fails closed on an unreadable privacy state. Capture rechecks that
 state, and unmute does not resume stopped music. The ring reflects privacy with
 priority over voice/timers. No code reads the unsafe `power_button_state` node.
 
+Like [Voice PE at `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L270-L297),
+an idle mute/unmute keeps the native voice connection. Biscuit rewinds ALSA to
+discard buffered PCM, clears pre-roll and wake history, and rearms the retained
+models from fresh audio. An unexpected capture gap still fences the connection;
+muting an active call or Live Monitor still retires its voice connection. To
+verify on a Dot, mute and unmute after wake is ready, check that Incubator keeps
+the same connection without uploading models again, then try wake or Action.
+
 Home Assistant can observe **Microphone muted** (`microphone_muted`), a read-only
 ESPHome binary sensor. It is on whenever the privacy gate blocks capture,
 including while the hardware state settles after a press or cannot be read.

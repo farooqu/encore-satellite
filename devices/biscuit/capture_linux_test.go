@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/farooqu/encore-satellite/backends/incubator"
 	"github.com/farooqu/encore-satellite/core/session"
+	"github.com/farooqu/encore-satellite/core/wake"
 	"github.com/farooqu/encore-satellite/platforms/linux"
 	"github.com/farooqu/encore-satellite/platforms/linux/alsa"
 )
@@ -214,6 +216,67 @@ func TestCaptureRecoversFromUnreadablePrivacyWithoutRestart(t *testing.T) {
 	})
 	if err != nil || !resumed || pcm.starts != 1 {
 		t.Fatalf("capture did not resume: %v resumed=%v starts=%d", err, resumed, pcm.starts)
+	}
+}
+
+func TestIdlePrivacyRewindKeepsVoiceLinkAndClearsPreRoll(t *testing.T) {
+	for _, duringRead := range []bool{false, true} {
+		name := "between_reads"
+		if duringRead {
+			name = "during_read"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			engine := session.New(silentPlayer{})
+			link := &recordingLink{}
+			generation, err := engine.Attach(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Disconnect(generation, "test_done")
+			voice := &incubator.Server{Engine: engine}
+			meter := &captureMeter{origin: time.Now()}
+			muted, sawMuted := false, false
+			gate := linux.NewPrivacy(func() (bool, error) { return muted, nil })
+			pcm := &captureStub{}
+			pcm.duringRead = func() {
+				if duringRead && pcm.reads == 2 {
+					muted = true
+				}
+				if sawMuted {
+					clear(pcm.buffer[:54]) // Fresh silence must not carry any pre-mute samples.
+				}
+			}
+			err = capture(ctx, pcm, func() (bool, error) { return false, nil }, gate, voice, meter, nil, nil, func() {
+				muted = !duringRead
+			}, func(blocked bool) {
+				if blocked {
+					if s := engine.Snapshot(); !s.Connected || !s.Muted || !s.Inhibited || len(link.commands) != 0 {
+						t.Fatal("idle mute changed the link or sent audio", s, link.commands)
+					}
+					sawMuted, muted = true, false
+					return
+				}
+				ready := meter.snapshot(time.Now()).ready
+				if sawMuted && (ready || link.closed) {
+					if s := voice.Snapshot(ready); link.closed || s.Generation != generation || !s.TalkReady {
+						t.Fatal("first fresh block did not restore voice on the same link", s)
+					}
+					if err := engine.WakeFor(generation, wake.Detection{Word: "nabu"}); err != nil {
+						t.Fatal(err)
+					}
+					cancel()
+				}
+			})
+			if err != nil || ctx.Err() != context.Canceled || pcm.rewinds != 1 {
+				t.Fatalf("capture=%v context=%v rewinds=%d", err, ctx.Err(), pcm.rewinds)
+			}
+			if len(link.commands) != 2 || link.commands[0].Kind != "start" || link.commands[0].PreRollBytes != 4 ||
+				link.commands[1].Kind != "audio" || !slices.Equal(link.commands[1].Samples, []int16{0, 0}) {
+				t.Fatal("wake did not send exactly the first post-mute block", link.commands)
+			}
+		})
 	}
 }
 

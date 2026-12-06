@@ -1601,7 +1601,21 @@ func TestNativeReadinessNeedsOrdinaryArmedModelAndHealthyCapture(t *testing.T) {
 	if state := s.Snapshot(true); state.WakeReady || state.WakeArmed || state.TalkReady || state.CaptureReady || !state.Inhibited {
 		t.Fatal("privacy did not override readiness", state)
 	}
+	s.ResetWakeCapture()
 	s.Engine.SetMuted(false)
+	if state := s.Snapshot(true); !state.TalkReady || state.WakeModels != 1 || state.WakeArmed || state.WakeReady {
+		t.Fatal("privacy restart must keep the model but wait for fresh audio before rearming", state)
+	}
+	if err := s.Capture(audio.Frame{Samples: make([]int16, 320), Sequence: 1, CapturedAt: 20 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(time.Second)
+	for !s.Snapshot(true).WakeReady {
+		if time.Now().After(deadline) {
+			t.Fatal("retained model did not rearm on fresh audio", s.Snapshot(true))
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if result := pushModel(t, c, "nabu", blob, func(h map[string]any) { h["wake_word"] = "stop" }, "nabu"); result["ok"] != true {
 		t.Fatal(result)
 	}
@@ -1611,7 +1625,7 @@ func TestNativeReadinessNeedsOrdinaryArmedModelAndHealthyCapture(t *testing.T) {
 	if result := pushModel(t, c, "nabu", blob, nil, "nabu"); result["ok"] != true {
 		t.Fatal(result)
 	}
-	if err := s.Capture(audio.Frame{Samples: make([]int16, 320), Sequence: 1, CapturedAt: 20 * time.Millisecond}); err != nil {
+	if err := s.Capture(audio.Frame{Samples: make([]int16, 320), Sequence: 2, CapturedAt: 40 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(time.Second)

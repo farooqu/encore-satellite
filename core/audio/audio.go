@@ -16,7 +16,8 @@ const (
 
 // Frame is a host-owned capture block. Samples are copied before retention.
 // CapturedAt is monotonic time since capture opened, not a wall-clock timestamp.
-// A host must flag dropped samples, route changes and capture restarts.
+// A host must flag dropped samples, route changes and restarts of live capture.
+// A privacy pause that has already fenced all capture is not a discontinuity.
 type Frame struct {
 	Samples       []int16
 	Sequence      uint64

@@ -315,6 +315,16 @@ func capture(ctx context.Context, pcm capturePCM, loss func() (bool, error), gat
 			reportedUnavailable = true
 		}
 	}
+	rewindMuted := func() error {
+		if err := pcm.Rewind(); err != nil {
+			return err
+		}
+		// Mute has already fenced engine capture and cleared pre-roll. Reset
+		// wake capture too, without treating an intentional pause as PCM loss.
+		voice.ResetWakeCapture()
+		started = false
+		return nil
+	}
 	b := make([]byte, 320*27)
 	defer clear(b)
 	var sequence uint64
@@ -353,10 +363,9 @@ func capture(ctx context.Context, pcm capturePCM, loss func() (bool, error), gat
 			clear(b)
 		}
 		if muted && started {
-			if err := pcm.Rewind(); err != nil {
+			if err := rewindMuted(); err != nil {
 				return err
 			}
-			started, discontinuity = false, true
 		}
 		if lossErr != nil {
 			clear(b)
@@ -437,10 +446,9 @@ func capture(ctx context.Context, pcm capturePCM, loss func() (bool, error), gat
 			clear(samples)
 			clear(b)
 			if muted {
-				if err := pcm.Rewind(); err != nil {
+				if err := rewindMuted(); err != nil {
 					return err
 				}
-				started, discontinuity = false, true
 			} else {
 				sequence++
 				discontinuity = captureErr != nil

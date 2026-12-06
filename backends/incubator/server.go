@@ -82,6 +82,20 @@ func (s *Server) Capture(frame audio.Frame) error {
 	return nil
 }
 
+// ResetWakeCapture drops queued audio and detector history without unloading
+// models. Call while capture is stopped and the engine is still muted, before
+// unmuting can allow another wake. The caller must not hold the OS privacy gate.
+func (s *Server) ResetWakeCapture() {
+	s.captureMu.RLock()
+	defer s.captureMu.RUnlock()
+	if m := s.models; m != nil {
+		m.mu.Lock()
+		m.epoch.Add(1)
+		m.reset()
+		m.mu.Unlock()
+	}
+}
+
 func (s *Server) ModelCount() int {
 	s.captureMu.RLock()
 	defer s.captureMu.RUnlock()
