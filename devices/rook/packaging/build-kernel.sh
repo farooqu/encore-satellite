@@ -32,7 +32,8 @@ while IFS= read -r option; do
     esac
 done < "$config"
 make -C "$src" O="$out" -j"${JOBS:-2}" Image
-test "$(cat "$out/include/config/kernel.release")" = 6.1.178-encore-rook
+version=$(make -s -C "$src" O="$out" kernelversion)
+test "$(cat "$out/include/config/kernel.release")" = "$version-encore-rook"
 
 # Physical key GPIOs are reversed on EVT. Preserve the vendor DT order.
 for revision in evt hvt; do

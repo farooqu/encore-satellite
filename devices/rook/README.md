@@ -9,14 +9,14 @@ bench instrumentation and is not an output of this recipe.
 
 ## Kernel baseline
 
-Use the [pinned kernel.org Linux 6.1.178 archive and shared MT8163 series](../../platforms/linux/mt8163/README.md),
+Use the [pinned kernel.org Linux 6.1.194 archive and shared MT8163 series](../../platforms/linux/mt8163/README.md),
 AArch64 GCC 14.2.0, Git, Python 3.12+, `make`, `xz`, `gzip`, and `dtc`.
 The build refuses a different archive or compiler and requires a new output directory:
 
 ```sh
-python3 platforms/linux/mt8163/source.py fetch build/kernel-inputs/linux-6.1.178.tar.xz
+python3 platforms/linux/mt8163/source.py fetch build/kernel-inputs/linux-6.1.194.tar.xz
 JOBS=4 sh devices/rook/packaging/build-kernel.sh \
-  build/kernel-inputs/linux-6.1.178.tar.xz build/rook/kernel
+  build/kernel-inputs/linux-6.1.194.tar.xz build/rook/kernel
 ```
 
 The recipe writes the AArch64 `Image` under `out/`, both Rook EVT/HVT DTBs,

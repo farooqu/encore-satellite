@@ -312,7 +312,7 @@ The loggers do not change any health decision or update timeout.
 Use Linux, Python 3.12+, Go from `go.mod`, AArch64 cross GCC 14.2.0,
 binutils, make, Git, xz, flex, bison, libssl/libelf development headers, bc and dtc.
 The initial build was checked using Debian GCC 14.2.0-19 and binutils 2.44.
-The build uses the [shared kernel.org Linux 6.1.178 pin and MT8163 patches](../../../platforms/linux/mt8163/README.md)
+The build uses the [shared kernel.org Linux 6.1.194 pin and MT8163 patches](../../../platforms/linux/mt8163/README.md)
 and the exact [Amazon microphone FPGA source archive](FPGA-PROVENANCE.txt).
 It checks the two archive hashes and the extracted FPGA bitstream hash. The
 historical input filename `linux-source.tar.gz` is kept in release receipts;
@@ -610,7 +610,7 @@ go test -race ./...
 make biscuit-check
 ```
 
-The source pin is kernel.org stable 6.1.178 plus checked-in device/vendor
+The source pin is kernel.org stable 6.1.194 plus checked-in device/vendor
 patches originally brought over from LibreEcho, not stock mainline. Keep `ARCH_MTK_PROJECT="radar"` as upstream
 provenance, not an assertion that the boards are identical. The existing
 release validator must continue rejecting this single-DTB payload.

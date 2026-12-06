@@ -3453,19 +3453,47 @@ index 2f78e6820..8bf54831d 100644
  	return (val & AIC32X4_PLL_CLKIN_MASK) >> AIC32X4_PLL_CLKIN_SHIFT;
  }
 diff --git a/sound/soc/codecs/tlv320aic32x4.c b/sound/soc/codecs/tlv320aic32x4.c
-index ffe1828a4..b77f58f99 100644
 --- a/sound/soc/codecs/tlv320aic32x4.c
 +++ b/sound/soc/codecs/tlv320aic32x4.c
-@@ -13,6 +13,8 @@
- #include <linux/moduleparam.h>
- #include <linux/init.h>
- #include <linux/delay.h>
+@@ -7,36 +7,38 @@
+  * Based on sound/soc/codecs/wm8974 and TI driver for kernel 2.6.27.
+  */
+ 
++#include <linux/cdev.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/init.h>
 +#include <linux/ktime.h>
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
+-#include <linux/init.h>
+-#include <linux/delay.h>
 +#include <linux/mutex.h>
++#include <linux/of_clk.h>
  #include <linux/pm.h>
- #include <linux/gpio.h>
- #include <linux/of_gpio.h>
-@@ -35,6 +37,7 @@
+-#include <linux/gpio.h>
+-#include <linux/of_gpio.h>
+-#include <linux/cdev.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/slab.h>
+-#include <linux/clk.h>
+-#include <linux/of_clk.h>
+-#include <linux/regulator/consumer.h>
+-
+-#include <sound/tlv320aic32x4.h>
++
+ #include <sound/core.h>
++#include <sound/initval.h>
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+-#include <sound/initval.h>
+ #include <sound/tlv.h>
++#include <sound/tlv320aic32x4.h>
+ 
+ #include "tlv320aic32x4.h"
  
  struct aic32x4_priv {
  	struct regmap *regmap;
@@ -3473,16 +3501,22 @@ index ffe1828a4..b77f58f99 100644
  	u32 power_cfg;
  	u32 micpga_routing;
  	bool swapdacs;
-@@ -51,8 +54,105 @@ struct aic32x4_priv {
+-	int rstn_gpio;
++	struct gpio_desc *rstn_gpio;
+ 	const char *mclk_name;
+ 
+ 	struct regulator *supply_ldo;
+@@ -49,7 +51,104 @@
  	enum aic32x4_type type;
  
  	unsigned int fmt;
+-};
 +	bool defer_playback_unmute;
 +	bool playback_mono;
 +	bool playback_active;
 +	struct mutex diag_lock;
- };
- 
++};
++
 +#define AIC32X4_GAIN_APPLIED		AIC32X4_REG(1, 63)
 +/* Poll the gain-applied flag finely: playback starts as soon as the codec
 + * has applied the gain, not on the next 100 ms tick. Same 2.2 s ceiling. */
@@ -3575,14 +3609,14 @@ index ffe1828a4..b77f58f99 100644
 +		 aic32x4_debug_read(component, AIC32X4_HEADSTART),
 +		 aic32x4_debug_read(component, AIC32X4_GAIN_APPLIED));
 +}
-+
+ 
  static int aic32x4_reset_adc(struct snd_soc_dapm_widget *w,
  			     struct snd_kcontrol *kcontrol, int event)
- {
-@@ -269,6 +369,561 @@ static const char * const ptm_text[] = {
+@@ -261,6 +360,561 @@
+ 
  static SOC_ENUM_SINGLE_DECL(l_ptm_enum, AIC32X4_LPLAYBACK, 2, ptm_text);
  static SOC_ENUM_SINGLE_DECL(r_ptm_enum, AIC32X4_RPLAYBACK, 2, ptm_text);
- 
++
 +#if IS_ENABLED(CONFIG_SND_SOC_TLV320AIC32X4_PRB25_DIAG)
 +struct aic32x4_diag_saved_reg {
 +	unsigned int reg;
@@ -4137,11 +4171,10 @@ index ffe1828a4..b77f58f99 100644
 +			    aic32x4_diag_get, aic32x4_diag_put),
 +};
 +#endif
-+
+ 
  static const struct snd_kcontrol_new aic32x4_snd_controls[] = {
  	SOC_DOUBLE_R_S_TLV("PCM Playback Volume", AIC32X4_LDACVOL,
- 			AIC32X4_RDACVOL, 0, -0x7f, 0x30, 7, 0, tlv_pcm),
-@@ -406,7 +1061,8 @@ static const struct snd_kcontrol_new in3l_to_rmixer_controls[] = {
+@@ -400,7 +1054,8 @@
  };
  
  static const struct snd_soc_dapm_widget aic32x4_dapm_widgets[] = {
@@ -4151,7 +4184,7 @@ index ffe1828a4..b77f58f99 100644
  	SND_SOC_DAPM_MIXER("HPL Output Mixer", SND_SOC_NOPM, 0, 0,
  			   &hpl_output_mixer_controls[0],
  			   ARRAY_SIZE(hpl_output_mixer_controls)),
-@@ -417,7 +1073,7 @@ static const struct snd_soc_dapm_widget aic32x4_dapm_widgets[] = {
+@@ -411,7 +1066,7 @@
  			   ARRAY_SIZE(lol_output_mixer_controls)),
  	SND_SOC_DAPM_PGA("LOL Power", AIC32X4_OUTPWRCTL, 3, 0, NULL, 0),
  
@@ -4160,7 +4193,7 @@ index ffe1828a4..b77f58f99 100644
  	SND_SOC_DAPM_MIXER("HPR Output Mixer", SND_SOC_NOPM, 0, 0,
  			   &hpr_output_mixer_controls[0],
  			   ARRAY_SIZE(hpr_output_mixer_controls)),
-@@ -583,12 +1239,12 @@ static const struct regmap_range_cfg aic32x4_regmap_pages[] = {
+@@ -577,7 +1232,7 @@
  		.window_start = 0,
  		.window_len = 128,
  		.range_min = 0,
@@ -4168,14 +4201,8 @@ index ffe1828a4..b77f58f99 100644
 +		.range_max = AIC32X4_MAX_DSP_REG,
  	},
  };
- 
- const struct regmap_config aic32x4_regmap_config = {
--	.max_register = AIC32X4_REFPOWERUP,
-+	.max_register = AIC32X4_MAX_DSP_REG,
- 	.ranges = aic32x4_regmap_pages,
- 	.num_ranges = ARRAY_SIZE(aic32x4_regmap_pages),
- };
-@@ -617,12 +1273,18 @@ static int aic32x4_set_dai_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
+ EXPORT_SYMBOL_GPL(aic32x4_regmap_pages);
+@@ -605,12 +1260,18 @@
  	u8 iface_reg_1 = 0;
  	u8 iface_reg_2 = 0;
  	u8 iface_reg_3 = 0;
@@ -4193,26 +4220,26 @@ index ffe1828a4..b77f58f99 100644
 +		}
  		break;
  	default:
- 		printk(KERN_ERR "aic32x4: invalid clock provider\n");
-@@ -664,7 +1326,7 @@ static int aic32x4_set_dai_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
+ 		dev_err(component->dev, "invalid clock provider\n");
+@@ -653,7 +1314,7 @@
  	snd_soc_component_update_bits(component, AIC32X4_IFACE2,
- 				AIC32X4_DATA_OFFSET_MASK, iface_reg_2);
+ 				      AIC32X4_DATA_OFFSET_MASK, iface_reg_2);
  	snd_soc_component_update_bits(component, AIC32X4_IFACE3,
--				AIC32X4_BCLKINV_MASK, iface_reg_3);
-+				iface_reg_3_mask, iface_reg_3);
+-				      AIC32X4_BCLKINV_MASK, iface_reg_3);
++				      iface_reg_3_mask, iface_reg_3);
  
  	return 0;
  }
-@@ -676,11 +1338,13 @@ static int aic32x4_set_aosr(struct snd_soc_component *component, u8 aosr)
+@@ -665,10 +1326,13 @@
  
  static int aic32x4_set_dosr(struct snd_soc_component *component, u16 dosr)
  {
 -	snd_soc_component_write(component, AIC32X4_DOSRMSB, dosr >> 8);
--	snd_soc_component_write(component, AIC32X4_DOSRLSB,
--		      (dosr & 0xff));
-+	int ret;
- 
+-	snd_soc_component_write(component, AIC32X4_DOSRLSB, dosr & 0xff);
+-
 -	return 0;
++	int ret;
++
 +	ret = snd_soc_component_write(component, AIC32X4_DOSRMSB, dosr >> 8);
 +	if (ret)
 +		return ret;
@@ -4221,10 +4248,12 @@ index ffe1828a4..b77f58f99 100644
  }
  
  static int aic32x4_set_processing_blocks(struct snd_soc_component *component,
-@@ -704,6 +1368,54 @@ static int aic32x4_set_processing_blocks(struct snd_soc_component *component,
- 	return 0;
- }
+@@ -690,6 +1354,54 @@
+ 	}
  
+ 	return 0;
++}
++
 +#define AIC32X4_PUFFIN_MCLK_RATE	9600000
 +#define AIC32X4_PUFFIN_SAMPLE_RATE	48000
 +
@@ -4271,12 +4300,10 @@ index ffe1828a4..b77f58f99 100644
 +		return ret;
 +
 +	return aic32x4_set_processing_blocks(component, 1, 2);
-+}
-+
+ }
+ 
  static int aic32x4_setup_clocks(struct snd_soc_component *component,
- 				unsigned int sample_rate, unsigned int channels,
- 				unsigned int bit_depth)
-@@ -729,16 +1441,32 @@ static int aic32x4_setup_clocks(struct snd_soc_component *component,
+@@ -717,16 +1429,32 @@
  	ret = devm_clk_bulk_get(component->dev, ARRAY_SIZE(clocks), clocks);
  	if (ret)
  		return ret;
@@ -4311,72 +4338,57 @@ index ffe1828a4..b77f58f99 100644
  	} else if (sample_rate <= 96000) {
  		aosr = 64;
  		adc_resource_class = 6;
-@@ -788,28 +1516,39 @@ static int aic32x4_setup_clocks(struct snd_soc_component *component,
- 						if (clk_round_rate(clocks[0].clk, dac_clock_rate) == 0)
- 							continue;
+@@ -777,20 +1505,28 @@
+ 					if (clk_round_rate(clocks[0].clk, dac_clock_rate) == 0)
+ 						continue;
  
--						clk_set_rate(clocks[0].clk,
--							dac_clock_rate);
+-					clk_set_rate(clocks[0].clk, dac_clock_rate);
 -
--						clk_set_rate(clocks[1].clk,
--							sample_rate * aosr *
--							madc);
--						clk_set_rate(clocks[2].clk,
--							sample_rate * aosr);
--						aic32x4_set_aosr(component,
--							aosr);
+-					clk_set_rate(clocks[1].clk, sample_rate * aosr * madc);
+-					clk_set_rate(clocks[2].clk, sample_rate * aosr);
+-					aic32x4_set_aosr(component, aosr);
 -
--						clk_set_rate(clocks[3].clk,
--							sample_rate * dosr *
--							mdac);
--						clk_set_rate(clocks[4].clk,
--							sample_rate * dosr);
--						aic32x4_set_dosr(component,
--							dosr);
+-					clk_set_rate(clocks[3].clk, sample_rate * dosr * mdac);
+-					clk_set_rate(clocks[4].clk, sample_rate * dosr);
+-					aic32x4_set_dosr(component, dosr);
 -
--						clk_set_rate(clocks[5].clk,
--							sample_rate * channels *
--							bit_depth);
-+						ret = clk_set_rate(clocks[0].clk,
-+							   dac_clock_rate);
-+						if (ret)
-+							return ret;
-+
-+						ret = clk_set_rate(clocks[1].clk,
-+							   sample_rate * aosr * madc);
-+						if (ret)
-+							return ret;
-+						ret = clk_set_rate(clocks[2].clk,
-+							   sample_rate * aosr);
-+						if (ret)
-+							return ret;
-+						ret = aic32x4_set_aosr(component, aosr);
-+						if (ret)
-+							return ret;
-+
-+						ret = clk_set_rate(clocks[3].clk,
-+							   sample_rate * dosr * mdac);
-+						if (ret)
-+							return ret;
-+						ret = clk_set_rate(clocks[4].clk,
-+							   sample_rate * dosr);
-+						if (ret)
-+							return ret;
-+						ret = aic32x4_set_dosr(component, dosr);
-+						if (ret)
-+							return ret;
-+
-+						ret = clk_set_rate(clocks[5].clk,
-+							   sample_rate * channels * bit_depth);
-+						if (ret)
-+							return ret;
- 
- 						return 0;
- 					}
-@@ -831,10 +1570,38 @@ static int aic32x4_hw_params(struct snd_pcm_substream *substream,
+-					clk_set_rate(clocks[5].clk,
+-						     sample_rate * channels * bit_depth);
+-
+-					return 0;
++					ret = clk_set_rate(clocks[0].clk, dac_clock_rate);
++					if (ret)
++						return ret;
++					ret = clk_set_rate(clocks[1].clk, sample_rate * aosr * madc);
++					if (ret)
++						return ret;
++					ret = clk_set_rate(clocks[2].clk, sample_rate * aosr);
++					if (ret)
++						return ret;
++					ret = aic32x4_set_aosr(component, aosr);
++					if (ret)
++						return ret;
++					ret = clk_set_rate(clocks[3].clk, sample_rate * dosr * mdac);
++					if (ret)
++						return ret;
++					ret = clk_set_rate(clocks[4].clk, sample_rate * dosr);
++					if (ret)
++						return ret;
++					ret = aic32x4_set_dosr(component, dosr);
++					if (ret)
++						return ret;
++					return clk_set_rate(clocks[5].clk, sample_rate * channels * bit_depth);
+ 				}
+ 			}
+ 		}
+@@ -808,10 +1544,38 @@
  	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
  	u8 iface1_reg = 0;
  	u8 dacsetup_reg = 0;
+-
+-	aic32x4_setup_clocks(component, params_rate(params),
+-			     params_channels(params),
+-			     params_physical_width(params));
 +	int ret;
 +
 +	/*
@@ -4402,10 +4414,7 @@ index ffe1828a4..b77f58f99 100644
 +		if (ret < 0)
 +			return ret;
 +	}
- 
--	aic32x4_setup_clocks(component, params_rate(params),
--			     params_channels(params),
--			     params_physical_width(params));
++
 +	ret = aic32x4_setup_clocks(component, params_rate(params),
 +				params_channels(params),
 +				params_physical_width(params));
@@ -4415,8 +4424,8 @@ index ffe1828a4..b77f58f99 100644
  
  	switch (params_physical_width(params)) {
  	case 16:
-@@ -858,8 +1625,16 @@ static int aic32x4_hw_params(struct snd_pcm_substream *substream,
- 				AIC32X4_IFACE1_DATALEN_MASK, iface1_reg);
+@@ -831,8 +1595,16 @@
+ 				      AIC32X4_IFACE1_DATALEN_MASK, iface1_reg);
  
  	if (params_channels(params) == 1) {
 -		dacsetup_reg = AIC32X4_RDAC2LCHN | AIC32X4_LDAC2LCHN;
@@ -4433,10 +4442,10 @@ index ffe1828a4..b77f58f99 100644
  		if (aic32x4->swapdacs)
  			dacsetup_reg = AIC32X4_RDAC2LCHN | AIC32X4_LDAC2RCHN;
  		else
-@@ -867,20 +1642,123 @@ static int aic32x4_hw_params(struct snd_pcm_substream *substream,
+@@ -840,18 +1612,121 @@
  	}
  	snd_soc_component_update_bits(component, AIC32X4_DACSETUP,
- 				AIC32X4_DAC_CHAN_MASK, dacsetup_reg);
+ 				      AIC32X4_DAC_CHAN_MASK, dacsetup_reg);
 +	dev_info(component->dev,
 +		 "hw_params playback channels=%u dacsetup_route=0x%02x\n",
 +		 params_channels(params), dacsetup_reg);
@@ -4445,15 +4454,11 @@ index ffe1828a4..b77f58f99 100644
  	return 0;
  }
  
--static int aic32x4_mute(struct snd_soc_dai *dai, int mute, int direction)
 +static int aic32x4_playback_fail_closed(struct snd_soc_component *component,
 +						int original_error)
- {
--	struct snd_soc_component *component = dai->component;
++{
 +	int ret;
- 
--	snd_soc_component_update_bits(component, AIC32X4_DACMUTE,
--				AIC32X4_MUTEON, mute ? AIC32X4_MUTEON : 0);
++
 +	/* Keep the codec DAC muted on any error.  MFP2 is already asserted by
 +	 * the caller before entering this cleanup path. */
 +	ret = snd_soc_component_update_bits(component, AIC32X4_DACMUTE,
@@ -4463,7 +4468,7 @@ index ffe1828a4..b77f58f99 100644
 +			"failed to reassert DAC playback mute: %d\n", ret);
 +	return original_error;
 +}
- 
++
 +static int aic32x4_apply_playback_mute(struct snd_soc_component *component,
 +						struct aic32x4_priv *aic32x4,
 +						int mute)
@@ -4537,12 +4542,17 @@ index ffe1828a4..b77f58f99 100644
 +	dev_info(component->dev,
 +		 "playback unmute synchronous gain=%x retries=%u mono=%u\n",
 +		 status, retry, aic32x4->playback_mono);
- 	return 0;
- }
- 
-+static int aic32x4_mute(struct snd_soc_dai *dai, int mute, int direction)
-+{
-+	struct snd_soc_component *component = dai->component;
++	return 0;
++}
++
+ static int aic32x4_mute(struct snd_soc_dai *dai, int mute, int direction)
+ {
+ 	struct snd_soc_component *component = dai->component;
+-
+-	snd_soc_component_update_bits(component, AIC32X4_DACMUTE,
+-				      AIC32X4_MUTEON, mute ? AIC32X4_MUTEON : 0);
+-
+-	return 0;
 +	struct aic32x4_priv *aic32x4 =
 +		snd_soc_component_get_drvdata(component);
 +
@@ -4556,12 +4566,10 @@ index ffe1828a4..b77f58f99 100644
 +	return snd_soc_component_update_bits(component, AIC32X4_DACMUTE,
 +					     AIC32X4_MUTEON,
 +					     mute ? AIC32X4_MUTEON : 0);
-+}
-+
+ }
+ 
  static int aic32x4_set_bias_level(struct snd_soc_component *component,
- 				  enum snd_soc_bias_level level)
- {
-@@ -895,6 +1773,7 @@ static int aic32x4_set_bias_level(struct snd_soc_component *component,
+@@ -868,6 +1743,7 @@
  	ret = devm_clk_bulk_get(component->dev, ARRAY_SIZE(clocks), clocks);
  	if (ret)
  		return ret;
@@ -4569,7 +4577,7 @@ index ffe1828a4..b77f58f99 100644
  
  	switch (level) {
  	case SND_SOC_BIAS_ON:
-@@ -907,15 +1786,15 @@ static int aic32x4_set_bias_level(struct snd_soc_component *component,
+@@ -880,15 +1756,15 @@
  	case SND_SOC_BIAS_PREPARE:
  		break;
  	case SND_SOC_BIAS_STANDBY:
@@ -4587,7 +4595,7 @@ index ffe1828a4..b77f58f99 100644
  	return 0;
  }
  
-@@ -924,7 +1803,38 @@ static int aic32x4_set_bias_level(struct snd_soc_component *component,
+@@ -897,7 +1773,38 @@
  			 | SNDRV_PCM_FMTBIT_S24_LE | SNDRV_PCM_FMTBIT_S24_3LE \
  			 | SNDRV_PCM_FMTBIT_S32_LE)
  
@@ -4626,7 +4634,7 @@ index ffe1828a4..b77f58f99 100644
  	.hw_params = aic32x4_hw_params,
  	.mute_stream = aic32x4_mute,
  	.set_fmt = aic32x4_set_dai_fmt,
-@@ -1002,6 +1912,8 @@ static int aic32x4_component_probe(struct snd_soc_component *component)
+@@ -975,6 +1882,8 @@
  	u32 tmp_reg;
  	int ret;
  
@@ -4635,7 +4643,7 @@ index ffe1828a4..b77f58f99 100644
  	static struct clk_bulk_data clocks[] = {
  		{ .id = "codec_clkin" },
  		{ .id = "pll" },
-@@ -1019,6 +1931,22 @@ static int aic32x4_component_probe(struct snd_soc_component *component)
+@@ -992,6 +1901,22 @@
  	clk_set_parent(clocks[0].clk, clocks[1].clk);
  	clk_set_parent(clocks[2].clk, clocks[3].clk);
  
@@ -4658,7 +4666,7 @@ index ffe1828a4..b77f58f99 100644
  	/* Power platform configuration */
  	if (aic32x4->power_cfg & AIC32X4_PWR_MICBIAS_2075_LDOIN) {
  		snd_soc_component_write(component, AIC32X4_MICBIAS,
-@@ -1031,7 +1959,7 @@ static int aic32x4_component_probe(struct snd_soc_component *component)
+@@ -1004,7 +1929,7 @@
  			AIC32X4_LDOCTLEN : 0;
  	snd_soc_component_write(component, AIC32X4_LDOCTL, tmp_reg);
  
@@ -4667,9 +4675,9 @@ index ffe1828a4..b77f58f99 100644
  	if (aic32x4->power_cfg & AIC32X4_PWR_CMMODE_LDOIN_RANGE_18_36)
  		tmp_reg |= AIC32X4_LDOIN_18_36;
  	if (aic32x4->power_cfg & AIC32X4_PWR_CMMODE_HP_LDOIN_POWERED)
-@@ -1052,6 +1980,13 @@ static int aic32x4_component_probe(struct snd_soc_component *component)
+@@ -1025,6 +1950,13 @@
  		snd_soc_component_write(component, AIC32X4_RMICPGANIN,
- 				AIC32X4_RMICPGANIN_CM1R_10K);
+ 					AIC32X4_RMICPGANIN_CM1R_10K);
  
 +	/* The old codec driver forced the reset-to-standby transition here. */
 +	ret = aic32x4_set_bias_level(component, SND_SOC_BIAS_STANDBY);
@@ -4681,9 +4689,9 @@ index ffe1828a4..b77f58f99 100644
  	/*
  	 * Workaround: for an unknown reason, the ADC needs to be powered up
  	 * and down for the first capture to work properly. It seems related to
-@@ -1061,20 +1996,60 @@ static int aic32x4_component_probe(struct snd_soc_component *component)
- 	snd_soc_component_write(component, AIC32X4_ADCSETUP, tmp_reg |
- 				AIC32X4_LADC_EN | AIC32X4_RADC_EN);
+@@ -1034,20 +1966,67 @@
+ 	snd_soc_component_write(component, AIC32X4_ADCSETUP,
+ 				tmp_reg | AIC32X4_LADC_EN | AIC32X4_RADC_EN);
  	snd_soc_component_write(component, AIC32X4_ADCSETUP, tmp_reg);
 +	ret = snd_soc_component_write(component, AIC32X4_DOUTCTL,
 +				      AIC32X4_MFP_GPIO_ENABLED |
@@ -4728,22 +4736,37 @@ index ffe1828a4..b77f58f99 100644
 +#endif
 +
  	return 0;
- }
- 
++}
++
++static int aic32x4_of_xlate_dai_id(struct snd_soc_component *component,
++				   struct device_node *endpoint)
++{
++	/* return dai id 0, whatever the endpoint index */
++	return 0;
++}
++
 +static void aic32x4_component_remove(struct snd_soc_component *component)
 +{
 +	struct aic32x4_priv *aic32x4 = snd_soc_component_get_drvdata(component);
 +
 +	aic32x4->component = NULL;
-+}
-+
+ }
+ 
  static const struct snd_soc_component_driver soc_component_dev_aic32x4 = {
  	.probe			= aic32x4_component_probe,
 +	.remove			= aic32x4_component_remove,
  	.set_bias_level		= aic32x4_set_bias_level,
  	.controls		= aic32x4_snd_controls,
  	.num_controls		= ARRAY_SIZE(aic32x4_snd_controls),
-@@ -1196,6 +2171,7 @@ static int aic32x4_tas2505_component_probe(struct snd_soc_component *component)
+@@ -1055,6 +2034,7 @@
+ 	.num_dapm_widgets	= ARRAY_SIZE(aic32x4_dapm_widgets),
+ 	.dapm_routes		= aic32x4_dapm_routes,
+ 	.num_dapm_routes	= ARRAY_SIZE(aic32x4_dapm_routes),
++	.of_xlate_dai_id	= aic32x4_of_xlate_dai_id,
+ 	.suspend_bias_off	= 1,
+ 	.idle_bias_on		= 1,
+ 	.use_pmdown_time	= 1,
+@@ -1170,6 +2150,7 @@
  
  static const struct snd_soc_component_driver soc_component_dev_aic32x4_tas2505 = {
  	.probe			= aic32x4_tas2505_component_probe,
@@ -4751,10 +4774,27 @@ index ffe1828a4..b77f58f99 100644
  	.set_bias_level		= aic32x4_set_bias_level,
  	.controls		= aic32x4_tas2505_snd_controls,
  	.num_controls		= ARRAY_SIZE(aic32x4_tas2505_snd_controls),
-@@ -1228,6 +2204,18 @@ static int aic32x4_parse_dt(struct aic32x4_priv *aic32x4,
+@@ -1177,6 +2158,7 @@
+ 	.num_dapm_widgets	= ARRAY_SIZE(aic32x4_tas2505_dapm_widgets),
+ 	.dapm_routes		= aic32x4_tas2505_dapm_routes,
+ 	.num_dapm_routes	= ARRAY_SIZE(aic32x4_tas2505_dapm_routes),
++	.of_xlate_dai_id	= aic32x4_of_xlate_dai_id,
+ 	.suspend_bias_off	= 1,
+ 	.idle_bias_on		= 1,
+ 	.use_pmdown_time	= 1,
+@@ -1200,7 +2182,26 @@
+ 
  	aic32x4->swapdacs = false;
  	aic32x4->micpga_routing = 0;
- 	aic32x4->rstn_gpio = of_get_named_gpio(np, "reset-gpios", 0);
+-	aic32x4->rstn_gpio = of_get_named_gpio(np, "reset-gpios", 0);
++	/* Assert reset using GPIOD_OUT_HIGH, because reset is GPIO_ACTIVE_LOW */
++	aic32x4->rstn_gpio = devm_gpiod_get_optional(aic32x4->dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(aic32x4->rstn_gpio)) {
++		return dev_err_probe(aic32x4->dev, PTR_ERR(aic32x4->rstn_gpio),
++				     "Failed to get reset gpio\n");
++	} else if (aic32x4->rstn_gpio) {
++		gpiod_set_consumer_name(aic32x4->rstn_gpio, "tlv320aic32x4_rstn");
++	}
 +	/*
 +	 * Radar-Puffin hardcodes the analog power configuration exactly as
 +	 * the working Linux 3.18 driver does in its parse_dt.  Without these
@@ -4770,21 +4810,95 @@ index ffe1828a4..b77f58f99 100644
  
  	if (of_property_read_u32_array(np, "aic32x4-gpio-func",
  				aic32x4_setup->gpio_func, 5) >= 0)
-@@ -1350,6 +2338,9 @@ int aic32x4_probe(struct device *dev, struct regmap *regmap)
+@@ -1235,8 +2236,8 @@
+ 	/* Check if the regulator requirements are fulfilled */
+ 
+ 	if (IS_ERR(aic32x4->supply_iov)) {
+-		dev_err(dev, "Missing supply 'iov'\n");
+-		return PTR_ERR(aic32x4->supply_iov);
++		return dev_err_probe(dev, PTR_ERR(aic32x4->supply_iov),
++				     "Missing supply 'iov'\n");
+ 	}
+ 
+ 	if (IS_ERR(aic32x4->supply_ldo)) {
+@@ -1244,12 +2245,12 @@
+ 			return -EPROBE_DEFER;
+ 
+ 		if (IS_ERR(aic32x4->supply_dv)) {
+-			dev_err(dev, "Missing supply 'dv' or 'ldoin'\n");
+-			return PTR_ERR(aic32x4->supply_dv);
++			return dev_err_probe(dev, PTR_ERR(aic32x4->supply_dv),
++					     "Missing supply 'dv' or 'ldoin'\n");
+ 		}
+ 		if (IS_ERR(aic32x4->supply_av)) {
+-			dev_err(dev, "Missing supply 'av' or 'ldoin'\n");
+-			return PTR_ERR(aic32x4->supply_av);
++			return dev_err_probe(dev, PTR_ERR(aic32x4->supply_av),
++					     "Missing supply 'av' or 'ldoin'\n");
+ 		}
+ 	} else {
+ 		if (PTR_ERR(aic32x4->supply_dv) == -EPROBE_DEFER)
+@@ -1310,7 +2311,6 @@
+ 		  enum aic32x4_type type)
+ {
+ 	struct aic32x4_priv *aic32x4;
+-	struct aic32x4_pdata *pdata = dev->platform_data;
+ 	struct device_node *np = dev->of_node;
+ 	int ret;
+ 
+@@ -1320,16 +2320,13 @@
  
  	aic32x4->dev = dev;
- 	aic32x4->type = (enum aic32x4_type)dev_get_drvdata(dev);
+ 	aic32x4->type = type;
 +	aic32x4->defer_playback_unmute =
 +		aic32x4->type == AIC32X4_TYPE_AIC32X4;
 +	mutex_init(&aic32x4->diag_lock);
  
  	dev_set_drvdata(dev, aic32x4);
  
-@@ -1389,12 +2380,13 @@ int aic32x4_probe(struct device *dev, struct regmap *regmap)
- 	if (gpio_is_valid(aic32x4->rstn_gpio)) {
+-	if (pdata) {
+-		aic32x4->power_cfg = pdata->power_cfg;
+-		aic32x4->swapdacs = pdata->swapdacs;
+-		aic32x4->micpga_routing = pdata->micpga_routing;
+-		aic32x4->rstn_gpio = pdata->rstn_gpio;
+-		aic32x4->mclk_name = "mclk";
+-	} else if (np) {
++	if (np) {
+ 		ret = aic32x4_parse_dt(aic32x4, np);
+ 		if (ret) {
+ 			dev_err(dev, "Failed to parse DT node\n");
+@@ -1339,32 +2336,26 @@
+ 		aic32x4->power_cfg = 0;
+ 		aic32x4->swapdacs = false;
+ 		aic32x4->micpga_routing = 0;
+-		aic32x4->rstn_gpio = -1;
++		aic32x4->rstn_gpio = NULL;
+ 		aic32x4->mclk_name = "mclk";
+ 	}
+ 
+-	if (gpio_is_valid(aic32x4->rstn_gpio)) {
+-		ret = devm_gpio_request_one(dev, aic32x4->rstn_gpio,
+-				GPIOF_OUT_INIT_LOW, "tlv320aic32x4 rstn");
+-		if (ret != 0)
+-			return ret;
+-	}
+-
+ 	ret = aic32x4_setup_regulators(dev, aic32x4);
+-	if (ret) {
+-		dev_err(dev, "Failed to setup regulators\n");
+-		return ret;
+-	}
+-
+-	if (gpio_is_valid(aic32x4->rstn_gpio)) {
++	if (ret)
++		return dev_err_probe(dev, ret, "Failed to setup regulators\n");
++
++	if (aic32x4->rstn_gpio) {
  		ndelay(10);
- 		gpio_set_value_cansleep(aic32x4->rstn_gpio, 1);
--		mdelay(1);
+-		gpio_set_value_cansleep(aic32x4->rstn_gpio, 1);
++		/* deassert reset */
++		gpiod_set_value_cansleep(aic32x4->rstn_gpio, 0);
+ 		mdelay(1);
  	}
  
  	ret = regmap_write(regmap, AIC32X4_RESET, 0x01);
@@ -4795,6 +4909,30 @@ index ffe1828a4..b77f58f99 100644
  
  	ret = aic32x4_register_clocks(dev, aic32x4->mclk_name);
  	if (ret)
+diff --git a/sound/soc/codecs/tlv320aic32x4-i2c.c b/sound/soc/codecs/tlv320aic32x4-i2c.c
+--- a/sound/soc/codecs/tlv320aic32x4-i2c.c
++++ b/sound/soc/codecs/tlv320aic32x4-i2c.c
+@@ -18,7 +18,7 @@
+ static const struct regmap_config aic32x4_i2c_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+-	.max_register = AIC32X4_REFPOWERUP,
++	.max_register = AIC32X4_MAX_DSP_REG,
+ 	.ranges = aic32x4_regmap_pages,
+ 	.num_ranges = 1,
+ };
+diff --git a/sound/soc/codecs/tlv320aic32x4-spi.c b/sound/soc/codecs/tlv320aic32x4-spi.c
+--- a/sound/soc/codecs/tlv320aic32x4-spi.c
++++ b/sound/soc/codecs/tlv320aic32x4-spi.c
+@@ -20,7 +20,7 @@
+ 	.pad_bits = 1,
+ 	.val_bits = 8,
+ 	.read_flag_mask = 0x01,
+-	.max_register = AIC32X4_REFPOWERUP,
++	.max_register = AIC32X4_MAX_DSP_REG,
+ 	.ranges = aic32x4_regmap_pages,
+ 	.num_ranges = 1,
+ };
 diff --git a/sound/soc/codecs/tlv320aic32x4.h b/sound/soc/codecs/tlv320aic32x4.h
 index 4de5bd9e8..18976fcf9 100644
 --- a/sound/soc/codecs/tlv320aic32x4.h

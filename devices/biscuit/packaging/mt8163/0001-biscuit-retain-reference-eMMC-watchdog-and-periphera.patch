@@ -223127,10 +223127,10 @@ diff --git a/include/net/bluetooth/hci.h b/include/net/bluetooth/hci.h
 index 0e188f328..cd9cfe291 100644
 --- a/include/net/bluetooth/hci.h
 +++ b/include/net/bluetooth/hci.h
-@@ -325,6 +325,16 @@ enum {
- 	 * to support it.
+@@ -312,6 +312,16 @@ enum {
+ 	 * This quirk must be set before hci_register_dev is called.
  	 */
- 	HCI_QUIRK_BROKEN_SET_RPA_TIMEOUT,
+ 	HCI_QUIRK_USE_MSFT_EXT_ADDRESS_FILTER,
 +
 +	/*
 +	 * When this quirk is set, setup work is intentionally deferred until

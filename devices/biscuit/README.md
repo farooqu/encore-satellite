@@ -1,6 +1,6 @@
 # Echo Dot (2nd generation) development package
 
-The Echo Dot (2nd gen) development build uses Linux 6.1.178 and Alpine 3.22
+The Echo Dot (2nd gen) development build uses Linux 6.1.194 and Alpine 3.22
 AArch64. Follow the [install guide](INSTALL.md) for an unlocked Dot. The
 [packaging notes](packaging/README.md) cover private builds and recovery.
 We retired the Linux 3.18/ARMv7 build. This package supports the second-generation

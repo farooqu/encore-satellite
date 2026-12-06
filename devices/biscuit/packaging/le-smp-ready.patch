@@ -1,9 +1,9 @@
 --- a/net/bluetooth/l2cap_core.c
 +++ b/net/bluetooth/l2cap_core.c
-@@ -1663,6 +1663,17 @@ static void l2cap_conn_ready(struct l2cap_conn *conn)
+@@ -1691,6 +1691,17 @@ static void l2cap_conn_ready(struct l2cap_conn *conn)
  		l2cap_request_info(conn);
  
- 	mutex_lock(&conn->chan_lock);
+ 	mutex_lock(&conn->lock);
 +	/* An outgoing ATT socket can be linked before the LE SMP channel.
 +	 * Publish SMP before any channel in that list checks link security.
 +	 */
