@@ -360,21 +360,28 @@ Home support on Portal.
 
 ## Display and privacy behavior
 
-- The dashboard stays usable outside the voice panel. Tap-to-talk and accepted
-  local wakes open the **Second Pulse** transcript panel, themed by Android. A
+- The dashboard stays mounted behind the voice overlay. Tap-to-talk and accepted
+  local wakes open the full-screen **Second Pulse** conversation overlay. A
   slow wake decision gets only a small, silent cue; a rejected or lost wake
-  never opens the panel. Listening gives way to what Encore heard, the reply,
+  never opens the overlay. Listening gives way to what Encore heard, the reply,
   and any server-requested follow-ups from that call.
 - With the [native display extensions](https://github.com/farooqu/voice-incubator/blob/9a1bcf59060c315e2d3c2cccc3893daf493bb483/voice_incubator/protocol.py),
   the panel can show Heard before final recognition and update the reply as
   text arrives. Reply text can end at a prefix; it does not signal playback.
   The timer sheet uses supplied countdown and ringing names without changing
   Stop. Older servers still show their single reply and legacy timer labels.
-- The panel grows to fit, up to half the screen, then scrolls under a fixed
-  header. **×** or **Back** stops an active turn, including playback drain;
-  after normal completion, the transcript stays for six seconds or until
-  dismissed. Transcripts are not persisted. Close the panel and tap the display
-  to reveal the microphone control.
+- The transcript scrolls between a fixed header and **Stop**. The header shows
+  the next countdown and the number of additional timers. **Stop** or **Back**
+  ends an active turn, including playback drain. After normal completion, a
+  check appears and the transcript stays for six seconds or until dismissed.
+  Transcripts are not persisted. Close the overlay and tap the display to
+  reveal the microphone control and open the full timer list.
+- Mint listening bars use fresh microphone levels with extra visual sensitivity
+  for quiet speech; this does not change microphone gain. A blue sweep shows
+  processing without indicating progress. Lilac reply ribbons use measured
+  playback levels, never queued audio. **Mic on** remains visible when input
+  is open during processing or playback. Reduced motion removes decorative
+  motion while preserving the state labels and audio-driven levels.
 - Incoming audio and remote mic sessions keep their existing edge indicator and
   Stop/privacy controls. Fresh mic RMS and measured playback animate that edge;
   queued audio and missing samples do not create motion. Reduced motion removes

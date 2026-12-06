@@ -85,8 +85,10 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     val pendingWake = localAssist && state.microphoneVisible && state.invocation == "wake" && !state.accepted &&
         state.phase == "tentative" && state.reason.isEmpty()
     var timersExpanded by remember(state.generation, runningTimers.isNotEmpty()) { mutableStateOf(false) }
-    val sheetVisible = ringing || (!legacyVisible && (panel != null || timersExpanded))
-    var settingsVisible by remember(legacyVisible || sheetVisible) { mutableStateOf(false) }
+    val overlayVisible = panel != null && !legacyVisible && !ringing
+    val sheetVisible = ringing || (!legacyVisible && timersExpanded)
+    val foregroundVisible = overlayVisible || sheetVisible || legacyVisible
+    var settingsVisible by remember(foregroundVisible) { mutableStateOf(false) }
     var pickerOrigin by remember(settingsVisible) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val displayPrefs = remember(context) { context.getSharedPreferences("dashboard-display", Context.MODE_PRIVATE) }
@@ -109,7 +111,6 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
         (music.playing || music.groupPlayback == "paused")
     fun closeSettings() { settingsVisible = false }
     fun closePanel() {
-        if (panel == null) timersExpanded = false
         transcript = null
         if (panel?.finished == false) onStop()
     }
@@ -117,7 +118,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Color(0xff152330))) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
             val landscape = maxWidth > maxHeight
-            val swipeEnabled = !settingsVisible && !sheetVisible && !legacyVisible && !pendingWake
+            val swipeEnabled = !settingsVisible && !foregroundVisible && !pendingWake
             var dockTap by remember(swipeEnabled) { mutableIntStateOf(0) }
             LaunchedEffect(dockTap) {
                 if (dockTap != 0) {
@@ -146,10 +147,11 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     customActions = listOf(CustomAccessibilityAction("Show satellite controls") { dockTap++; true })
                 }
             }.focusProperties { canFocus = !settingsVisible }.then(revealDock)) {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().semantics { if (overlayVisible) hideFromAccessibility() }
+                    .focusProperties { canFocus = !overlayVisible }) {
                     if (dashboardContent != null) dashboardContent()
                     else Dashboard(state, microphonePermissionGranted, onStart, onPairHomeAssistant,
-                        dashboardAuth, settingsVisible, displayOrigin, displayPages, swipeEnabled, reducedMotion,
+                        dashboardAuth, settingsVisible || overlayVisible, displayOrigin, displayPages, swipeEnabled, reducedMotion,
                         nowPlaying = if (showMusic) ({ minimize ->
                             if (!voiceVisible) NowPlaying(music, onMusicCommand, state.audioInterrupted, landscape, minimize)
                         }) else null,
@@ -161,7 +163,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                             }
                         })
                 }
-                if (!settingsVisible && !sheetVisible && (legacyVisible || pendingWake || dockTap != 0)) {
+                if (!settingsVisible && !sheetVisible && !overlayVisible && (legacyVisible || pendingWake || dockTap != 0)) {
                     val buttons: @Composable () -> Unit = {
                         val startMicrophone = state.running && !state.microphoneReady && !state.muted
                         val primaryAction = when {
@@ -217,11 +219,14 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             if (legacyVisible || ringing) {
                 VoiceEdgeGlow(state, reducedMotion, Modifier.matchParentSize(), onMonitorOverlay)
             }
-            if (sheetVisible) {
-                BackHandler(onBack = if (ringing) ::stopAlert else ::closePanel)
-                SatelliteSheet(panel, state, runningTimers, ringing, pendingWake, Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp)
+            if (overlayVisible) {
+                BackHandler(onBack = ::closePanel)
+                ConversationOverlay(panel, state, runningTimers, pendingWake, reducedMotion, ::closePanel, onDismiss)
+            } else if (sheetVisible) {
+                BackHandler(onBack = if (ringing) ::stopAlert else ({ timersExpanded = false }))
+                TimerSheet(state, runningTimers, ringing, pendingWake, Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp)
                     .fillMaxWidth().heightIn(max = maxHeight * if (ringing || runningTimers.isNotEmpty()) .65f else .5f),
-                    onClose = ::closePanel, onStopAlert = ::stopAlert)
+                    onClose = { timersExpanded = false }, onStopAlert = ::stopAlert)
             } else if (legacyVisible) {
                 BackHandler(onBack = if (state.alertVisible) ::stopAlert else onStop)
             } else if (settingsVisible) {
@@ -259,16 +264,9 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             if (ringing) {
                 MuteButton(state, onMuted, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp))
             }
-            if (!settingsVisible && state.problem.isNotEmpty()) {
-                Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding()
-                    .padding(start = 20.dp, end = if (ringing) 84.dp else 20.dp, top = 4.dp, bottom = 4.dp),
-                    shape = RoundedCornerShape(12.dp)) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(state.problem, Modifier.weight(1f), color = Color(0xffffd0a4), maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        IconButton(onClick = onDismiss, Modifier.semantics { contentDescription = "Dismiss notice" }) { Text("×", fontSize = 24.sp) }
-                    }
-                }
+            if (!settingsVisible && !overlayVisible && state.problem.isNotEmpty()) {
+                SatelliteNotice(state.problem, onDismiss, Modifier.align(Alignment.TopCenter).statusBarsPadding()
+                    .padding(start = 20.dp, end = if (ringing) 84.dp else 20.dp, top = 4.dp, bottom = 4.dp))
             }
         }
         dashboardAuth?.attempt?.let { attempt ->
@@ -276,6 +274,16 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                 attempt.candidate?.name(), attempt.error, onCancel = dashboardAuth::cancel,
                 onAccept = { dashboardAuth.accept(attempt) }, onRetry = { dashboardAuth.start(attempt.origin) })
             else if (state.running) LaunchedEffect(attempt) { dashboardAuth.cancel() }
+        }
+    }
+}
+
+@Composable internal fun SatelliteNotice(problem: String, onDismiss: () -> Unit, modifier: Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(problem, Modifier.weight(1f), color = Color(0xffffd0a4), maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            IconButton(onClick = onDismiss, Modifier.semantics { contentDescription = "Dismiss notice" }) { Text("×", fontSize = 24.sp) }
         }
     }
 }

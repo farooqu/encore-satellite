@@ -378,7 +378,7 @@ class EncoreScreenTest {
         compose.onNodeWithTag("voice-transcript").assertIsDisplayed()
         compose.onNodeWithTag("voice-edge-glow").assertDoesNotExist()
         compose.onNodeWithTag("dashboard-tile").performTouchInput { click() }
-        assertEquals("Voice blocked a dashboard touch", 2, dashboardTaps)
+        assertEquals("A tap reached the covered dashboard", 1, dashboardTaps)
         compose.onNodeWithTag("privacy").assertDoesNotExist()
         // HANGUP does not remove Stop while the host still drains.
         compose.runOnIdle { state.value = state.value.copy(phase = "idle", input = "", outputState = "draining") }
@@ -392,7 +392,7 @@ class EncoreScreenTest {
         compose.onNodeWithTag("privacy").assertContentDescriptionEquals("Mute mic").performTouchInput { click() }
         assertTrue(privacy)
         compose.onNodeWithTag("dashboard-tile").performTouchInput { click() }
-        assertEquals(3, dashboardTaps)
+        assertEquals("The dashboard did not receive a tap after Stop", 2, dashboardTaps)
         compose.runOnIdle { state.value = ready().copy(muted = true) }
         compose.onNodeWithTag("privacy").assertIsOn().assertContentDescriptionEquals("Unmute mic")
         compose.onNodeWithTag("privacy").performTouchInput { click() }
@@ -443,25 +443,50 @@ class EncoreScreenTest {
         compose.runOnIdle { state.value = tentative.copy(turn = 3) }
         advance(64)
         cue.assertIsDisplayed()
-        compose.runOnIdle { state.value = tentative.copy(turn = 3, accepted = true, phase = "listening", input = "listening") }
+        compose.runOnIdle { state.value = tentative.copy(turn = 3, accepted = true, phase = "listening", input = "listening",
+            level = .004f, waveform = listOf(.004f, -.004f)) }
         advance(64)
         cue.assertDoesNotExist()
-        val compact = panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithText("Listening…").assertIsDisplayed()
+        val full = panel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(compose.onNodeWithTag("dashboard-content").fetchSemanticsNode().boundsInRoot, full)
+        compose.onNodeWithText("Listening").assertIsDisplayed()
         compose.onNodeWithContentDescription("Encore Satellite").assertIsDisplayed()
         oldIndicator.assertDoesNotExist()
-        capture("tablet-local-listening")
+        val signal = compose.onNodeWithTag("conversation-signal").fetchSemanticsNode().boundsInRoot
+        fun signalHeight(name: String, playback: Boolean = false): Int {
+            val image = ImageIO.read(capture(name))
+            val rows = (signal.top.toInt() until signal.bottom.toInt()).filter { y ->
+                (signal.left.toInt() until signal.right.toInt()).any { x ->
+                    val rgb = image.getRGB(x, y)
+                    val red = rgb ushr 16 and 0xff
+                    val green = rgb ushr 8 and 0xff
+                    if (playback) red >= 100 && (rgb and 0xff) - green >= 15 else green >= 100 && green - red >= 24
+                }
+            }
+            return if (rows.isEmpty()) 0 else rows.last() - rows.first() + 1
+        }
+        val silentHeight = signalHeight("tablet-local-listening-silent")
+        compose.runOnIdle { state.value = state.value.copy(level = .025f, waveform = listOf(.02f, -.02f)) }
+        advance(160)
+        val quietHeight = signalHeight("tablet-local-listening")
+        assertTrue("Quiet mic input should visibly raise the bars", quietHeight >= silentHeight + 5)
+        compose.runOnIdle { state.value = state.value.copy(waveform = emptyList()) }
+        advance(160)
+        assertTrue("A stale RMS without fresh samples should not raise the bars", signalHeight("tablet-local-listening-stale") <= silentHeight + 1)
         val early = "What’s on my…"
         val question = "What’s on my calendar?"
         val prefix = "You have dinner with Sam"
         val reply = "You have dinner with Sam at seven. Want me to set a reminder?"
         compose.runOnIdle { state.value = state.value.copy(phase = "working", input = "", heard = early) }
         advance(64)
-        compose.onNodeWithText("Listening…").assertDoesNotExist()
+        compose.onNodeWithText("Listening").assertDoesNotExist()
+        compose.onNodeWithText("Thinking").assertIsDisplayed()
         compose.onNodeWithContentDescription("You: $early").assertIsDisplayed()
         assertVoiceStatusIsAccessibleOnly("Processing")
+        advance(650)
         capture("tablet-early-transcript")
-        compose.runOnIdle { state.value = state.value.copy(phase = "speaking", outputState = "queued", outputOwner = "voice", heard = question, reply = prefix) }
+        compose.runOnIdle { state.value = state.value.copy(phase = "speaking", outputState = "queued", outputOwner = "voice",
+            heard = question, reply = prefix, playbackLevel = .42f) }
         advance(64)
         compose.onNodeWithContentDescription("You: $early").assertDoesNotExist()
         compose.onNodeWithContentDescription("You: $question").assertIsDisplayed()
@@ -473,34 +498,39 @@ class EncoreScreenTest {
         compose.onNodeWithContentDescription("Encore: $reply").assertIsDisplayed()
         compose.onNodeWithContentDescription("Encore: $prefix").assertDoesNotExist()
         assertVoiceStatusIsAccessibleOnly("Waiting for response audio")
-        assertTrue(panel.fetchSemanticsNode().boundsInRoot.height > compact.height)
+        assertEquals(full, panel.fetchSemanticsNode().boundsInRoot)
+        val queuedHeight = signalHeight("tablet-local-reply-queued", playback = true)
+        compose.runOnIdle { state.value = state.value.copy(outputState = "playing", playbackLevel = .42f, inputOpen = true) }
+        advance(240)
+        compose.onNodeWithText("Mic on").assertIsDisplayed()
+        assertTrue("Playback must move the reply ribbons", signalHeight("tablet-local-replying", playback = true) >= queuedHeight + 5)
         compose.runOnIdle { state.value = state.value.copy(turn = 4, invocation = "follow_up", phase = "listening",
-            input = "listening", accepted = false, outputState = "", outputOwner = "", heard = "", reply = "") }
+            input = "listening", accepted = false, outputState = "", outputOwner = "", playbackLevel = null, heard = "", reply = "") }
         advance(64)
         compose.onNodeWithText(question).assertIsDisplayed()
         compose.onNodeWithText(reply).assertIsDisplayed()
-        compose.onNodeWithText("Listening…").assertIsDisplayed()
+        compose.onNodeWithText("Listening").assertIsDisplayed()
         capture("tablet-local-follow-up")
 
         val longReply = "Reminder set. " + "This is a longer reply that should scroll inside the voice panel. ".repeat(32)
-        compose.runOnIdle { state.value = state.value.copy(phase = "idle", input = "", outputState = "draining", outputOwner = "voice",
+        compose.runOnIdle { state.value = state.value.copy(phase = "idle", input = "", inputOpen = false, outputState = "draining", outputOwner = "voice",
             heard = "Yes, please.", reply = longReply, reason = "done") }
         advance(64)
-        val height = panel.fetchSemanticsNode().boundsInRoot.height
-        val screen = compose.onNodeWithTag("dashboard-content").fetchSemanticsNode().boundsInRoot
-        assertEquals(screen.height / 2, height, 1f)
+        assertEquals(full, panel.fetchSemanticsNode().boundsInRoot)
         assertVoiceStatusIsAccessibleOnly("Finishing response")
         compose.onNodeWithText(question).assertIsNotDisplayed()
         val scroll = compose.onNode(hasScrollAction() and hasAnyAncestor(hasTestTag("voice-transcript")))
-        repeat(3) {
+        repeat(5) {
             scroll.performTouchInput { swipeDown() }
             advance(500)
         }
         compose.onNodeWithText(question).assertIsDisplayed()
         compose.onNodeWithTag("stop").assertIsDisplayed()
-        capture("tablet-local-capped-transcript")
+        capture("tablet-local-scrollable-transcript")
         compose.runOnIdle { state.value = state.value.copy(voiceActive = false, invocation = "", outputState = "", outputOwner = "") }
-        advance(5600)
+        advance(550)
+        capture("tablet-local-done")
+        advance(5050)
         panel.assertIsDisplayed()
         compose.onNodeWithTag("close-voice-transcript").assertIsDisplayed()
         compose.runOnIdle { state.value = tentative.copy(turn = 5) }
@@ -654,7 +684,7 @@ class EncoreScreenTest {
         assertEquals(listOf(41L), stops)
     }
 
-    @Test fun runningCountdownsShareTheListeningSheet() {
+    @Test fun runningCountdownsSummarizeDuringConversationAndExpandOnDashboard() {
         val idle = ready().copy(timers = listOf(TimerCountdown(93, "Tea"), TimerCountdown(3725)))
         val state = mutableStateOf(idle)
         compose.setContent {
@@ -681,8 +711,9 @@ class EncoreScreenTest {
             state.value = idle.copy(phase = "listening", invocation = "wake", accepted = true, input = "listening", voiceActive = true)
         }
         compose.onNodeWithTag("voice-transcript").assertIsDisplayed()
-        compose.onNodeWithText("Listening…").assertIsDisplayed()
-        compose.onNodeWithText("1:02:05").assertIsDisplayed()
+        compose.onNodeWithText("Listening").assertIsDisplayed()
+        compose.onNodeWithText("1:33 · +1").assertIsDisplayed()
+        compose.onNodeWithText("1:02:05").assertDoesNotExist()
         capture("android-timer-listening")
         compose.runOnIdle { state.value = idle.copy(connected = false) }
         chip.assertDoesNotExist()
@@ -800,7 +831,9 @@ class EncoreScreenTest {
                     problem = "Fixture notice: a separate music connection is unavailable."), {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {}, reducedMotion = true)
             }
         }
-        compose.onNodeWithContentDescription("Dismiss notice").assertIsDisplayed().assertHasClickAction()
+        val icon = compose.onNodeWithContentDescription("Encore Satellite").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val dismiss = compose.onNodeWithContentDescription("Dismiss notice").assertIsDisplayed().assertHasClickAction()
+        assertTrue(dismiss.fetchSemanticsNode().boundsInRoot.top >= icon.bottom)
         compose.onNodeWithTag("stop").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithTag("privacy").assertDoesNotExist()
         capture("android-narrow-large-text")

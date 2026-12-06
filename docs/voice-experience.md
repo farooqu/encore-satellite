@@ -65,8 +65,9 @@ Use the Dot's Action button or **Stop alert** on Generic Android while muted;
 the mic stays off. Android Assistant's **Turn off mic** stops its satellite runtime,
 so it cannot receive alerts while the mic is off.
 
-Generic Android shows the next countdown in a chip. Tap it to open the same
-bottom sheet used for listening; the sheet opens on its own when an alert rings.
+Generic Android shows the next countdown in a chip, including in the full-screen
+voice overlay. Tap the chip on the dashboard to open the timer sheet; the sheet
+opens on its own when an alert rings.
 The [native timer projection](https://github.com/OHF-Voice/voice-incubator/blob/38b573b13a92f0654b24611a3a6355c8e8c4d5c3/voice_incubator/timers.py#L358-L393)
 also drives [Voice PE's LEDs](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/devices/voice-pe.yaml#L1168-L1184).
 It supplies up to six anonymous running countdowns, not names, IDs, paused timers,

@@ -5,14 +5,17 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -24,12 +27,108 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 private val MicMint = Color(0xff97e6d4)
 private val ReplyLilac = Color(0xffd5b6e8)
 private val WorkingBlue = Color(0xffa1c8ff)
 private val AlertAmber = Color(0xffffc88b)
+
+internal enum class ConversationPhase(val label: String, val color: Color) {
+    Listening("Listening", MicMint), Working("Thinking", WorkingBlue), Replying("Replying", ReplyLilac),
+    Done("Done", Color(0xffd7e1ec)), Error("Voice error", AlertAmber),
+}
+
+@Composable internal fun ConversationSignal(phase: ConversationPhase, state: EncoreState, reducedMotion: Boolean, modifier: Modifier) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val still = reducedMotion || !lifecycle.isAtLeast(Lifecycle.State.STARTED)
+    val loop = if (!still && phase in setOf(ConversationPhase.Listening, ConversationPhase.Working, ConversationPhase.Replying)) {
+        rememberInfiniteTransition(label = "Conversation signal").animateFloat(0f, 1f,
+            infiniteRepeatable(tween(if (phase == ConversationPhase.Working) 1650 else 1100, easing = LinearEasing)),
+            label = phase.label)
+    } else null
+    val settle = remember { Animatable(0f) }
+    LaunchedEffect(still, phase) {
+        if (phase == ConversationPhase.Done || phase == ConversationPhase.Error) {
+            if (still) settle.snapTo(1f) else settle.animateTo(1f,
+                tween(if (phase == ConversationPhase.Done) 450 else 240, easing = LinearOutSlowInEasing))
+        }
+    }
+    val freshMic = state.microphoneVisible && state.waveform.isNotEmpty()
+    val playback = state.playbackLevel.takeIf { state.outputState in setOf("playing", "draining") }
+    val mic = animateFloatAsState(if (freshMic) listeningMeter(state.level) else 0f,
+        if (still || !freshMic) snap() else tween(90), label = "Listening level")
+    val speaker = animateFloatAsState(sqrt(playback?.coerceIn(0f, 1f) ?: 0f),
+        if (still || playback == null) snap() else tween(100), label = "Playback level")
+    val path = remember { Path() }
+    Canvas(modifier.testTag("conversation-signal")) {
+        val color = phase.color
+        val w = size.width
+        val middle = size.height / 2
+        val t = loop?.value ?: .5f
+        fun line(left: Float, right: Float, alpha: Float, width: Float = 1f) {
+            drawLine(color.copy(alpha = alpha), Offset(left, middle), Offset(right, middle), width.dp.toPx(), StrokeCap.Round)
+        }
+        line(if (phase == ConversationPhase.Done || phase == ConversationPhase.Error) 30.dp.toPx() else 0f, w, .28f)
+        when (phase) {
+            ConversationPhase.Listening -> {
+                val barWidth = 3.dp.toPx()
+                val step = minOf(11.dp.toPx(), w / 18)
+                val gain = if (freshMic) mic.value else 0f
+                for (i in 0..13) {
+                    val envelope = .32f + .68f * sin(i / 13f * PI).toFloat()
+                    val shimmer = if (still) .82f else .72f + .24f * sin((t - i * .085f) * 2 * PI).toFloat()
+                    val height = 3.dp.toPx() + middle * 1.75f * gain * envelope
+                    drawRoundRect(color.copy(alpha = shimmer), Offset(i * step, middle - height / 2),
+                        Size(barWidth, height), CornerRadius(barWidth / 2))
+                }
+            }
+            ConversationPhase.Working -> {
+                val center = w * (.1f + .8f * t)
+                val fade = if (still) 1f else sin(t * PI).toFloat().coerceIn(0f, 1f)
+                line(center - w * .09f, center + w * .035f, .5f * fade, 2f)
+                line(center, center + w * .065f, fade, 3f)
+            }
+            ConversationPhase.Replying -> {
+                val height = if (playback != null) middle * speaker.value else 0f
+                for (strand in 0..1) {
+                    val shift = if (strand == 0) 0.0 else .33
+                    val motion = sin((t + shift) * 2 * PI).toFloat()
+                    val amp = height * (if (strand == 0) .9f else .6f) * (.82f + .18f * motion)
+                    path.reset()
+                    path.moveTo(0f, middle)
+                    path.cubicTo(w * .16f, middle - amp, w * .24f, middle - amp, w * .34f, middle)
+                    path.cubicTo(w * .48f, middle + amp, w * .60f, middle + amp, w * .72f, middle)
+                    path.cubicTo(w * .83f, middle - amp, w * .93f, middle, w, middle)
+                    // With no measured playback, the ribbon is flat. Only its opacity breathes.
+                    val alpha = if (strand == 1) .38f else .78f + .18f * motion
+                    drawPath(path, color.copy(alpha = alpha), style = Stroke((if (strand == 0) 2.5f else 1.5f).dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
+            ConversationPhase.Done -> {
+                val progress = if (still) 1f else settle.value
+                val unit = (.72f + .28f * progress).dp.toPx()
+                path.reset()
+                path.moveTo(3 * unit, middle)
+                path.lineTo(9 * unit, middle + 6 * unit)
+                path.lineTo(21 * unit, middle - 6 * unit)
+                drawPath(path, color.copy(alpha = .3f + .7f * progress), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+            }
+            ConversationPhase.Error -> {
+                val x = 10.dp.toPx()
+                val progress = if (still) 1f else settle.value
+                drawLine(color, Offset(x, middle - (2f + 5f * progress).dp.toPx()), Offset(x, middle + 1.dp.toPx()),
+                    2.dp.toPx(), StrokeCap.Round)
+                drawCircle(color, 1.dp.toPx(), Offset(x, middle + 6.dp.toPx()))
+            }
+        }
+    }
+}
+
+// Paint quiet speech at useful heights without boosting capture, or animating an RMS floor like speech.
+private fun listeningMeter(rms: Float): Float = sqrt(((rms - .006f) / .30f).coerceIn(0f, 1f))
 
 @Composable internal fun systemReducedMotion(): Boolean {
     val resolver = LocalContext.current.contentResolver

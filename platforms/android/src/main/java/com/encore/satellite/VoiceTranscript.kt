@@ -12,7 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.sp
 
 internal data class VoiceTranscript(
     val generation: Long, val current: Turn, val earlier: List<Turn> = emptyList(), val finished: Boolean = false,
+    val notRecognized: Boolean = false,
 ) {
     data class Turn(val number: Long, val heard: String, val reply: String) {
         val hasText get() = heard.isNotBlank() || reply.isNotBlank()
@@ -46,10 +49,11 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
         // as a new conversation, or keep a cancelled or interrupted turn on screen.
         return prior?.takeIf { sameTurn && state.phase == "idle" &&
             (state.reason == "done" || state.reason == "not_recognized") &&
-            (turn.hasText || it.earlier.isNotEmpty()) }?.copy(current = turn, finished = true)
+            (turn.hasText || it.earlier.isNotEmpty()) }?.copy(current = turn, finished = true,
+            notRecognized = state.reason == "not_recognized")
     }
     if (!local) return null
-    if (sameTurn && prior != null) return prior.copy(current = turn, finished = false)
+    if (sameTurn && prior != null) return prior.copy(current = turn, finished = false, notRecognized = false)
     val earlier = if (state.invocation == "follow_up" && prior != null && !prior.finished)
         if (prior.current.hasText) prior.earlier + prior.current else prior.earlier else emptyList()
     return VoiceTranscript(state.generation, turn, earlier)
@@ -77,45 +81,118 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
     }
 }
 
-@Composable internal fun SatelliteSheet(call: VoiceTranscript?, state: EncoreState, timers: List<TimerCountdown>,
-    ringing: Boolean, pendingWake: Boolean, modifier: Modifier, onClose: () -> Unit, onStopAlert: () -> Unit) {
-    val ringingNames = state.ring?.names.orEmpty().takeIf { ringing }.orEmpty()
-    val lines = buildList {
-        if (call != null) for (turn in call.earlier + call.current) {
-            val current = turn === call.current && !call.finished
-            val heardIcon = if (current && state.phase == "working") R.drawable.ic_voice_working else R.drawable.ic_voice_wave
-            if (turn.heard.isNotBlank()) add(TranscriptLine(turn.heard, heardIcon, "You"))
-            if (turn.reply.isNotBlank()) add(TranscriptLine(turn.reply, R.drawable.ic_voice_replying, "Encore"))
-            if (current) when {
-                state.phase == "error" -> add(TranscriptLine("Couldn't complete the request.", heardIcon))
-                (state.phase == "speaking" || state.outputState in setOf("queued", "playing", "draining")) && turn.reply.isBlank() ->
-                    add(TranscriptLine("Replying…", R.drawable.ic_voice_replying))
-                state.phase == "working" && turn.heard.isBlank() -> add(TranscriptLine("Working…", heardIcon))
-                state.phase in setOf("tentative", "listening") && turn.heard.isBlank() ->
-                    add(TranscriptLine("Listening…", heardIcon))
+@Composable internal fun ConversationOverlay(call: VoiceTranscript, state: EncoreState, timers: List<TimerCountdown>,
+    pendingWake: Boolean, reducedMotion: Boolean, onClose: () -> Unit, onDismiss: () -> Unit) {
+    val notRecognized = if (call.finished) call.notRecognized else state.reason == "not_recognized"
+    val phase = when {
+        notRecognized -> ConversationPhase.Error
+        call.finished -> ConversationPhase.Done
+        state.phase == "error" || state.outputState == "failed" -> ConversationPhase.Error
+        state.phase == "speaking" || state.outputState in setOf("queued", "playing", "draining") -> ConversationPhase.Replying
+        state.phase == "working" -> ConversationPhase.Working
+        else -> ConversationPhase.Listening
+    }
+    val colors = MaterialTheme.colorScheme
+    val scroll = key(call.generation, call.earlier.firstOrNull()?.number ?: call.current.number) { rememberScrollState() }
+    val threshold = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val atBottom = scroll.maxValue == Int.MAX_VALUE || scroll.maxValue - scroll.value <= threshold
+    LaunchedEffect(call.earlier, call.current) {
+        if (call.current.hasText && atBottom) {
+            withFrameNanos { }
+            scroll.scrollTo(scroll.maxValue)
+        }
+    }
+    Surface(Modifier.fillMaxSize().testTag("voice-transcript").semantics { paneTitle = "Voice conversation" }, color = colors.background) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.background,
+            phase.color.copy(alpha = .07f).compositeOver(colors.background)))).safeDrawingPadding()) {
+            val compact = maxWidth < 520.dp || maxHeight < 420.dp
+            Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 20.dp else 44.dp,
+                vertical = if (compact) 12.dp else 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(painterResource(R.drawable.ic_second_pulse), contentDescription = "Encore Satellite",
+                        modifier = Modifier.size(44.dp), tint = colors.onSurface)
+                    if (pendingWake) VoiceWakeCue(Modifier)
+                    Spacer(Modifier.weight(1f))
+                    // Input can stay open during recognition and playback. Don't hide that fact behind the reply state.
+                    if (state.microphoneVisible && !pendingWake && phase != ConversationPhase.Listening) {
+                        Text("Mic on", color = ConversationPhase.Listening.color, style = MaterialTheme.typography.labelLarge)
+                    }
+                    if (timers.isNotEmpty()) Surface(color = colors.surface, shape = RoundedCornerShape(24.dp)) {
+                        Text(timers.first().label + if (timers.size > 1) " · +${timers.size - 1}" else "",
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = colors.onSurface,
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                if (state.problem.isNotEmpty()) SatelliteNotice(state.problem, onDismiss, Modifier.fillMaxWidth())
+                Column(Modifier.weight(1f).widthIn(max = 1000.dp).fillMaxWidth().verticalScroll(scroll)
+                    .semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.Center) {
+                    call.earlier.forEach { turn ->
+                        if (turn.heard.isNotBlank()) TranscriptText(turn.heard, "You", 16, colors.onSurfaceVariant)
+                        if (turn.reply.isNotBlank()) TranscriptText(turn.reply, "Encore", 20, colors.onSurface,
+                            Modifier.padding(bottom = 14.dp))
+                    }
+                    Text(if (phase == ConversationPhase.Listening && !state.microphoneVisible) "Opening microphone" else phase.label,
+                        color = phase.color, style = MaterialTheme.typography.titleMedium)
+                    if (call.current.heard.isNotBlank()) TranscriptText(call.current.heard, "You", if (compact) 17 else 23,
+                        colors.onSurfaceVariant, Modifier.padding(top = 8.dp))
+                    if (call.current.reply.isNotBlank()) TranscriptText(call.current.reply, "Encore", if (compact) 36 else 56,
+                        colors.onSurface, Modifier.padding(top = 6.dp))
+                    if (call.current.reply.isBlank() || phase == ConversationPhase.Error) {
+                        val prompt = when (phase) {
+                            ConversationPhase.Listening -> if (state.microphoneVisible) "Go ahead." else "One moment."
+                            ConversationPhase.Working -> "One moment."
+                            ConversationPhase.Replying -> null
+                            ConversationPhase.Done -> null
+                            ConversationPhase.Error -> if (notRecognized) "I didn’t catch that."
+                                else if (state.outputState == "failed") "Playback unavailable." else "Couldn't complete the request."
+                        }
+                        if (prompt != null) Text(prompt, Modifier.padding(top = 6.dp), color = colors.onSurface,
+                            style = MaterialTheme.typography.displayMedium.copy(fontSize = (if (compact) 36 else 56).sp,
+                                lineHeight = (if (compact) 40 else 62).sp))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        key(call.generation, call.current.number, phase) {
+                            ConversationSignal(phase, state, reducedMotion, Modifier.widthIn(max = 440.dp).fillMaxWidth().height(40.dp))
+                        }
+                    }
+                    FilledTonalButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)
+                        .testTag(if (call.finished) "close-voice-transcript" else "stop").semantics {
+                            contentDescription = if (call.finished) "Close voice panel" else "Stop voice turn"
+                            if (!call.finished) stateDescription = state.status
+                        }) {
+                        if (!call.finished) Box(Modifier.size(9.dp).background(LocalContentColor.current, RoundedCornerShape(2.dp)))
+                        Text(if (call.finished) "Close" else "Stop", Modifier.padding(start = if (call.finished) 0.dp else 8.dp))
+                    }
+                }
             }
         }
     }
+}
+
+@Composable private fun TranscriptText(text: String, speaker: String, size: Int, color: Color, modifier: Modifier = Modifier) {
+    Text(text, modifier.semantics { contentDescription = "$speaker: $text" }, color = color, fontSize = size.sp,
+        lineHeight = (size * 1.14f).sp, fontWeight = if (size >= 36) FontWeight.Medium else FontWeight.Normal)
+}
+
+@Composable internal fun TimerSheet(state: EncoreState, timers: List<TimerCountdown>,
+    ringing: Boolean, pendingWake: Boolean, modifier: Modifier, onClose: () -> Unit, onStopAlert: () -> Unit) {
+    val ringingNames = state.ring?.names.orEmpty().takeIf { ringing }.orEmpty()
     MaterialTheme(colorScheme = voiceColors()) {
         val colors = MaterialTheme.colorScheme
-        Surface(modifier.testTag(if (call == null) "timer-sheet" else "voice-transcript"), color = colors.surface,
+        Surface(modifier.testTag("timer-sheet"), color = colors.surface,
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp), shadowElevation = 8.dp) {
             Column(Modifier.navigationBarsPadding().padding(start = 18.dp, top = 3.dp, end = 18.dp, bottom = 8.dp)) {
-                if (call != null || !ringing) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (call == null) Text("Timers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-                    else Icon(painterResource(R.drawable.ic_second_pulse), contentDescription = "Encore Satellite",
-                            modifier = Modifier.size(36.dp), tint = colors.primary)
+                if (!ringing) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Timers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.weight(1f))
                     if (pendingWake) VoiceWakeCue(Modifier.padding(end = 8.dp))
-                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)
-                        .testTag(if (call?.finished == false) "stop" else "close-voice-transcript").semantics {
-                            contentDescription = when {
-                                call == null -> "Close timers"
-                                call.finished -> "Close voice panel"
-                                else -> "Stop voice turn"
-                            }
-                            if (call?.finished == false) stateDescription = state.status
-                        }) { Text("×", fontSize = 23.sp, color = colors.onSurfaceVariant) }
+                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp).semantics { contentDescription = "Close timers" }) {
+                        Text("×", fontSize = 23.sp, color = colors.onSurfaceVariant)
+                    }
                 }
                 if (ringing) {
                     val count = state.ring?.count ?: 0
@@ -134,16 +211,7 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
                         }
                     }
                 }
-                val scroll = key(call?.generation, call?.earlier?.firstOrNull()?.number ?: call?.current?.number) { rememberScrollState() }
-                val threshold = with(LocalDensity.current) { 8.dp.roundToPx() }
-                val atBottom = scroll.maxValue == Int.MAX_VALUE || scroll.maxValue - scroll.value <= threshold
-                LaunchedEffect(lines) {
-                    if (lines.isNotEmpty() && atBottom) {
-                        withFrameNanos { }
-                        scroll.scrollTo(scroll.maxValue)
-                    }
-                }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(scroll)) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     if (ringingNames.isNotEmpty()) {
                         Text(ringingNames.joinToString(", ") { it.ifBlank { "Timer" } }, Modifier.padding(bottom = 8.dp),
                             style = MaterialTheme.typography.bodyLarge)
@@ -160,28 +228,8 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
                             }
                         }
                     }
-                    if (lines.isNotEmpty()) Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                        lines.forEachIndexed { index, line ->
-                            val latest = index == lines.lastIndex
-                            Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 3.dp, end = 6.dp)) {
-                                Box(Modifier.size(2.dp, 19.dp).background(
-                                    if (latest) colors.primary else colors.surface, RoundedCornerShape(2.dp)))
-                                Spacer(Modifier.width(10.dp))
-                                Icon(painterResource(line.icon), contentDescription = null,
-                                    modifier = Modifier.padding(top = 2.dp).size(17.dp), tint = colors.primary)
-                                Spacer(Modifier.width(8.dp))
-                                Text(line.text, Modifier.weight(1f).semantics {
-                                    line.speaker?.let { contentDescription = "$it: ${line.text}" }
-                                }, fontSize = if (line.speaker == null) 13.sp else 17.sp,
-                                    fontWeight = if (latest && line.speaker != null) FontWeight.Medium else FontWeight.Normal,
-                                    color = if (latest && line.speaker != null) colors.onSurface else colors.onSurfaceVariant)
-                            }
-                        }
-                    }
                 }
             }
         }
     }
 }
-
-private data class TranscriptLine(val text: String, val icon: Int, val speaker: String? = null)
