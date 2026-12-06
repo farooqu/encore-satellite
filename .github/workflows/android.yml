@@ -213,6 +213,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y meson ninja-build
       - name: Build signed candidate with private keystore
         env:
+          # Signing starts with a cold dependency cache; retry resolution within this job only.
+          ENCORE_RETRY_GRADLE_RESOLUTION: '1'
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ENCORE_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ENCORE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

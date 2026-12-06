@@ -25,7 +25,21 @@ if [[ "${SKIP_GO_BIND:-0}" != 1 ]]; then
   go install golang.org/x/mobile/cmd/gobind@v0.0.0-20261011034528-197770444867
   (cd "$root" && gomobile bind -trimpath -target="${ANDROID_TARGETS:-android/arm64,android/arm}" -androidapi 26 -javapkg com.encore.engine -o "$out/encore.aar" ./devices/android-generic/mobile)
 fi
-gradle="${GRADLE:-$out/sendspindroid/android/gradlew}"
 if [[ $# == 0 ]]; then set -- :app:assembleDebug; fi
-"$gradle" -p "$root/devices/android-generic" "$@" --console=plain
+gradle=("${GRADLE:-$out/sendspindroid/android/gradlew}" -p "$root/devices/android-generic" "$@" --console=plain)
+if [[ "${ENCORE_RETRY_GRADLE_RESOLUTION:-0}" == 1 ]]; then
+  log=$(mktemp)
+  trap 'rm -f "$log"' EXIT
+  "${gradle[@]}" 2>&1 | tee "$log" || {
+    status=$?
+    if ! grep -Eq '^Plugin \[id: .* was not found|^[[:space:]]+> Could not find [^[:space:]]+:[^[:space:]]+:[^[:space:]]+\.$' "$log"; then
+      exit "$status"
+    fi
+    echo 'Gradle dependency resolution failed; retrying once with refreshed dependencies.' >&2
+    sleep 10
+    "${gradle[@]}" --refresh-dependencies
+  }
+else
+  "${gradle[@]}"
+fi
 echo "APK outputs: $root/devices/android-generic/app/build/outputs/apk/"
