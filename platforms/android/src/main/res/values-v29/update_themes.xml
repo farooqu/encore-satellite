@@ -1,0 +1,5 @@
+<resources>
+    <style name="EncoreUpdateDialogTheme" parent="EncoreUpdateDialogColors">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

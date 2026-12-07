@@ -184,7 +184,7 @@ class EncoreScreenTest {
                     onMusicDisable = { state.value = current.copy(music = MusicState()) },
                     onMusicContinue = { stage.value = SetupStage.BLUETOOTH },
                     onBluetooth = {}, onExtras = { stage.value = SetupStage.EXTRAS }, onDashboards = openDashboardSetup,
-                    onChooseHome = {}, onRemoteInstalls = {}, onDone = { stage.value = SetupStage.DONE }) }
+                    onMakeHome = {}, onOpenSystemSettings = {}, onRemoteInstalls = {}, onDone = { stage.value = SetupStage.DONE }) }
             } else null
             EncoreScreen(current, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {}, dashboardContent = content,
                 onSetup = { stage.value = SetupStage.EXTRAS }, microphonePermissionGranted = microphone.value)
@@ -1437,7 +1437,8 @@ class EncoreScreenTest {
                     SatelliteSetup(SetupStep.EXTRAS, state, AndroidSetupStatus(), onMicrophone = {}, onAppPermissions = null,
                         onNotifications = {}, onSkipNotifications = {}, onPair = {}, onVoiceContinue = {}, onMusicEnable = {},
                         onMusicDisable = {}, onMusicContinue = {}, onBluetooth = {}, onExtras = {},
-                        onDashboards = openDashboardSetup, onChooseHome = {}, onRemoteInstalls = {}, onDone = { done.value = true })
+                        onDashboards = openDashboardSetup, onMakeHome = {}, onOpenSystemSettings = {},
+                        onRemoteInstalls = {}, onDone = { done.value = true })
                 })
         }
         return { root }

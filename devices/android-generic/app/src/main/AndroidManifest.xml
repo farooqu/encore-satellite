@@ -61,7 +61,8 @@
             </intent-filter>
         </activity>
         <activity android:name="com.encore.satellite.BluetoothActivity" android:exported="false" />
-        <activity android:name="com.encore.satellite.UpdateActivity" android:exported="false" />
+        <activity android:name="com.encore.satellite.UpdateActivity" android:exported="false"
+            android:theme="@style/EncoreUpdateActivityTheme" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />

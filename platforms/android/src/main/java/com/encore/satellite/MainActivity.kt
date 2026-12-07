@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private var setupStage by mutableStateOf(SetupStage.NEW)
     private var notificationsReviewed by mutableStateOf(false)
     private var androidSetup by mutableStateOf(AndroidSetupStatus())
+    private val requestHome = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshAndroidSetup() }
     private val bluetoothSetup = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (setupStage == SetupStage.BLUETOOTH) saveSetupStage(SetupStage.EXTRAS)
     }
@@ -102,7 +103,8 @@ class MainActivity : ComponentActivity() {
                 onUpdate = { startActivity(Intent(this, UpdateActivity::class.java)) },
                 onUpdateRequest = { service?.requestUpdate(it) },
                 onBluetooth = { startActivity(Intent(this, BluetoothActivity::class.java)) },
-                onChooseHome = { openAndroidSettings(Settings.ACTION_HOME_SETTINGS) },
+                onMakeHome = if (androidSetup.home == true) null else ::makeEncoreHome,
+                onOpenSystemSettings = ::openSystemSettings,
                 onNotificationSettings = { openAndroidSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS, extras = Bundle().apply { putString(Settings.EXTRA_APP_PACKAGE, packageName) }) },
                 onPairHomeAssistant = { service?.pairHomeAssistant() },
                 microphonePermissionGranted = microphonePermissionGranted,
@@ -123,7 +125,8 @@ class MainActivity : ComponentActivity() {
                         onBluetooth = { bluetoothSetup.launch(Intent(this, BluetoothActivity::class.java)) },
                         onExtras = { saveSetupStage(SetupStage.EXTRAS) },
                         onDashboards = openDashboardSetup,
-                        onChooseHome = { openAndroidSettings(Settings.ACTION_HOME_SETTINGS) },
+                        onMakeHome = ::makeEncoreHome,
+                        onOpenSystemSettings = ::openSystemSettings,
                         onRemoteInstalls = { startActivity(Intent(this, UpdateActivity::class.java).putExtra(UpdateActivity.REMOTE_SETTINGS, true)) },
                         onDone = { saveSetupStage(SetupStage.DONE) })
                 } },
@@ -138,20 +141,29 @@ class MainActivity : ComponentActivity() {
         startForegroundService(Intent(this, EncoreService::class.java).setAction("music").putExtra("manual_server", server))
     }
 
+    private fun openSystemSettings() = openAndroidSettings(Settings.ACTION_SETTINGS)
+
+    private fun makeEncoreHome() {
+        if (androidSetup.home == true) return
+        if (Build.VERSION.SDK_INT >= 29) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles?.isRoleAvailable(RoleManager.ROLE_HOME) == true && runCatching {
+                    requestHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                }.isSuccess) return
+        }
+        openAndroidSettings(Settings.ACTION_HOME_SETTINGS)
+    }
+
     private fun openAndroidSettings(action: String, data: Uri? = null, extras: Bundle? = null) {
         fun open(intent: Intent) = runCatching {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.isSuccess
         val intent = Intent(action, data).apply { if (extras != null) putExtras(extras) }
-        val choosingHome = action == Settings.ACTION_HOME_SETTINGS
-        // The dedicated Home shortcut can return to the current launcher instead of showing a picker.
-        val openSettingsFirst = choosingHome && androidSetup.home == true
-        if (!openSettingsFirst && open(intent)) return
-        if (choosingHome && open(Intent(Settings.ACTION_SETTINGS))) {
+        if (open(intent)) return
+        if (action == Settings.ACTION_HOME_SETTINGS && open(Intent(Settings.ACTION_SETTINGS))) {
             Toast.makeText(this, "In Android Settings, look for Apps → Default apps → Home app.", Toast.LENGTH_LONG).show()
             return
         }
-        if (openSettingsFirst && open(intent)) return
         Toast.makeText(this, "Android settings are unavailable on this device", Toast.LENGTH_LONG).show()
     }
 

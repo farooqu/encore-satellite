@@ -59,7 +59,7 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
     onMicrophone: () -> Unit, onAppPermissions: (() -> Unit)?, onNotifications: () -> Unit, onSkipNotifications: () -> Unit,
     onPair: () -> Unit, onVoiceContinue: () -> Unit, onMusicEnable: () -> Unit, onMusicDisable: () -> Unit, onMusicContinue: () -> Unit,
     onBluetooth: () -> Unit, onExtras: () -> Unit, onDashboards: () -> Unit,
-    onChooseHome: () -> Unit, onRemoteInstalls: () -> Unit, onDone: () -> Unit) {
+    onMakeHome: () -> Unit, onOpenSystemSettings: () -> Unit, onRemoteInstalls: () -> Unit, onDone: () -> Unit) {
     BackHandler(enabled = step == SetupStep.EXTRAS, onBack = onDone)
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
         val landscape = maxWidth > maxHeight
@@ -139,12 +139,10 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
                     TextButton(onClick = onDashboards) { Text("Set up dashboards") }
                     HorizontalDivider()
                     SetupHeading("Android Home")
-                    SetupText(when (android.home) {
-                        true -> "Encore is your Home app. You can switch back to your previous launcher in Android."
-                        false -> "Keep your launcher, or choose Encore Incubator to open it when you press Home. This is not kiosk mode."
-                        null -> "Android hasn’t reported a Home app. You can check or change it in Android Settings. This is not kiosk mode."
-                    })
-                    TextButton(onClick = onChooseHome) { Text("Choose Home app") }
+                    SetupText(if (android.home == true) "Encore is your Home app. System settings are still available below."
+                        else "Keep your launcher, or make Encore the app that opens when you press Home. This is not kiosk mode.")
+                    TextButton(onClick = onOpenSystemSettings) { Text("Open system settings") }
+                    if (android.home != true) TextButton(onClick = onMakeHome) { Text("Make Encore Home") }
                     HorizontalDivider()
                     SetupHeading("Advanced · Updates")
                     SetupText(when {

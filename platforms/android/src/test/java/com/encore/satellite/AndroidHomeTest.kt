@@ -109,7 +109,8 @@ class AndroidHomeTest {
         assertTrue(candidates(Intent.CATEGORY_LAUNCHER, PackageManager.MATCH_DEFAULT_ONLY).isEmpty())
     }
 
-    @Test @Config(sdk = [29]) fun setupRechecksHomeAfterAndroidSettingsAndRetainsChecklist() {
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test @Config(sdk = [29]) fun setupKeepsSystemSettingsAvailableAfterEncoreBecomesHome() {
         val app = RuntimeEnvironment.getApplication()
         val android = shadowOf(app)
         val previousHome = "com.android.launcher"
@@ -119,16 +120,31 @@ class AndroidHomeTest {
         app.getSharedPreferences("setup", Context.MODE_PRIVATE).edit().putString("stage", SetupStage.EXTRAS.name).commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val selected = compose.onNodeWithText("Encore is your Home app", substring = true)
+            val makeHome = compose.onNodeWithText("Make Encore Home")
+            val systemSettings = compose.onNodeWithText("Open system settings")
             selected.assertDoesNotExist()
-            compose.onNodeWithText("Choose Home app").performScrollTo().performClick()
-            assertEquals(Settings.ACTION_HOME_SETTINGS, android.nextStartedActivity.action)
+            systemSettings.performScrollTo().performClick()
+            assertEquals(Settings.ACTION_SETTINGS, android.nextStartedActivity.action)
+            makeHome.performScrollTo().assertIsDisplayed()
+            val directory = File("build/reports/screenshots").also { it.mkdirs() }
+            val record = RoborazziOptions(taskType = RoborazziTaskType.Record)
+            compose.onAllNodes(isRoot()).onLast().captureRoboImage(File(directory, "android-home-opt-in-setup.png"), record)
+            makeHome.performClick()
+            scenario.onActivity {
+                val intent = shadowOf(it).nextStartedActivityForResult.intent
+                assertEquals("android.app.role.action.REQUEST_ROLE", intent.action)
+                assertEquals(RoleManager.ROLE_HOME, intent.getStringExtra("android.intent.extra.ROLE_NAME"))
+            }
             scenario.moveToState(Lifecycle.State.STARTED)
             ShadowRoleManager.removeRoleHolder(RoleManager.ROLE_HOME, previousHome, Process.myUserHandle())
             ShadowRoleManager.addRoleHolder(RoleManager.ROLE_HOME, app.packageName, Process.myUserHandle())
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.onNodeWithText("Finish setup").performScrollTo().assertIsDisplayed()
             selected.performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Choose Home app").performScrollTo().performClick()
+            makeHome.assertDoesNotExist()
+            systemSettings.performScrollTo().assertIsDisplayed()
+            compose.onAllNodes(isRoot()).onLast().captureRoboImage(File(directory, "android-home-recovery-setup.png"), record)
+            systemSettings.performClick()
             assertEquals(Settings.ACTION_SETTINGS, android.nextStartedActivity.action)
         }
     }
@@ -153,7 +169,7 @@ class AndroidHomeTest {
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
-    @Test fun settingsLinksDirectlyToHomeAndNotificationControls() {
+    @Test fun settingsLinksDirectlyToSystemSettingsAndNotificationControls() {
         val app = RuntimeEnvironment.getApplication()
         val android = shadowOf(app)
         ShadowRoleManager.addRoleHolder(RoleManager.ROLE_HOME, "com.android.launcher", Process.myUserHandle())
@@ -165,21 +181,21 @@ class AndroidHomeTest {
                 compose.onNodeWithTag("open-settings").performClick()
             }
             openSettings()
-            val choose = compose.onNodeWithText("Choose Home app")
+            val systemSettings = compose.onNodeWithText("Open system settings")
             val notificationSettings = compose.onNodeWithText("Manage notifications")
-            choose.assertIsDisplayed()
+            systemSettings.assertIsDisplayed()
+            compose.onNodeWithText("Make Encore Home").assertIsDisplayed()
             notificationSettings.assertIsDisplayed()
-            compose.onNodeWithText("Open Android settings").assertDoesNotExist()
             compose.runOnIdle { assertNull("Opening Encore settings must not start the chooser", android.nextStartedActivity) }
             val directory = File("build/reports/screenshots").also { it.mkdirs() }
             compose.onAllNodes(isRoot()).onLast().captureRoboImage(File(directory, "android-home-recovery.png"),
                 RoborazziOptions(taskType = RoborazziTaskType.Record))
 
-            choose.performTouchInput { click() }
+            systemSettings.performTouchInput { click() }
             compose.onNodeWithTag("settings-screen").assertExists()
             compose.runOnIdle {
                 val intent = android.nextStartedActivity
-                assertEquals(Settings.ACTION_HOME_SETTINGS, intent.action)
+                assertEquals(Settings.ACTION_SETTINGS, intent.action)
                 assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
             }
             notificationSettings.performTouchInput { click() }

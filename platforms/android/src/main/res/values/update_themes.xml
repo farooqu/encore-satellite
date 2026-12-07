@@ -1,0 +1,16 @@
+<resources>
+    <style name="EncoreUpdateActivityTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:alertDialogTheme">@style/EncoreUpdateDialogTheme</item>
+    </style>
+
+    <!-- Portal can display a light surface even under the dark Activity theme.
+         Specify the surface and readable text together for all update dialogs. -->
+    <style name="EncoreUpdateDialogTheme" parent="EncoreUpdateDialogColors" />
+
+    <style name="EncoreUpdateDialogColors" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorBackground">#FFFFFF</item>
+        <item name="android:textColorPrimary">#1B1B1B</item>
+        <item name="android:textColorSecondary">#454545</item>
+        <item name="android:colorAccent">#00695C</item>
+    </style>
+</resources>

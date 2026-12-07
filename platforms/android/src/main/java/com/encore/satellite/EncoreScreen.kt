@@ -67,7 +67,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     microphonePermissionGranted: Boolean = true,
     dashboardAuth: DashboardAuth? = null,
     dashboardContent: (@Composable (openDashboardSetup: () -> Unit) -> Unit)? = null,
-    onChooseHome: () -> Unit = {}, onNotificationSettings: () -> Unit = {}, onSetup: () -> Unit = {},
+    onMakeHome: (() -> Unit)? = null, onOpenSystemSettings: () -> Unit = {},
+    onNotificationSettings: () -> Unit = {}, onSetup: () -> Unit = {},
     onStopAlert: (Long) -> Unit = { onStop() }, onMusicRevoke: () -> Unit = {}) {
     val voiceVisible = state.interactionVisible || state.microphoneVisible
     val runningTimers = state.timers.takeIf { state.running && state.connected && state.voiceKnown }.orEmpty()
@@ -248,7 +249,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                         if (choosing != null) DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
                             dashboardAuth, ::closePicker) { saveDisplay(choosing, it); closeSettings() }
                         else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
-                            onUpdateRequest, dashboardAuth, onChooseHome, onNotificationSettings, { closeSettings(); onSetup() }, onMusicRevoke, ::closeSettings,
+                            onUpdateRequest, dashboardAuth, onMakeHome, onOpenSystemSettings, onNotificationSettings, { closeSettings(); onSetup() },
+                            onMusicRevoke, ::closeSettings,
                             displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) })
                     }
                 }
@@ -576,7 +578,8 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
     musicToken: () -> String, onMusicEnable: (String?) -> Unit, onMusicDisconnect: () -> Unit,
     onMusicCommand: (String) -> Unit, onUpdate: () -> Unit, onBluetooth: () -> Unit,
     onUpdateRequest: (Boolean) -> Unit, auth: DashboardAuth?,
-    onChooseHome: () -> Unit, onNotificationSettings: () -> Unit, onSetup: () -> Unit, onMusicRevoke: () -> Unit, close: () -> Unit,
+    onMakeHome: (() -> Unit)?, onOpenSystemSettings: () -> Unit,
+    onNotificationSettings: () -> Unit, onSetup: () -> Unit, onMusicRevoke: () -> Unit, close: () -> Unit,
     displayOrigin: String, displayPages: List<DashboardPage>, chooseDashboards: (String) -> Unit,
     updateDashboards: (List<DashboardPage>) -> Unit) {
     var details by remember { mutableStateOf(false) }
@@ -600,7 +603,8 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
             Column {
                 Text("Device", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 SettingsAction("Device setup", onClick = onSetup)
-                SettingsAction("Choose Home app", "Set which app opens when you press Home.", onClick = onChooseHome)
+                SettingsAction("Open system settings", onClick = onOpenSystemSettings)
+                if (onMakeHome != null) SettingsAction("Make Encore Home", "Open Encore when you press Home.", onClick = onMakeHome)
                 SettingsAction("Manage notifications") { close(); onNotificationSettings() }
                 SettingsAction("Bluetooth proxy", onClick = onBluetooth)
             }

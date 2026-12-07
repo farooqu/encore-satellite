@@ -398,19 +398,24 @@ saved local Stop. The screen stays awake while the Activity is visible.
 ## Use Encore as the Android Home screen
 
 Encore still opens as a regular app from the existing launcher. To make it the
-tablet's Home screen, open Encore's gear → **Choose Home app**, then select
-**Encore Incubator** in Android. Encore does not change the default itself.
+tablet's Home screen, open Encore's gear → **Make Encore Home** and confirm in
+Android. On devices without the Home approval prompt, select **Encore Incubator**
+in Android's Home app picker. Encore does not change the default itself.
 Once selected, the Home button or gesture returns to Encore instead of the old
 launcher. The dashboard is fullscreen and keeps the screen awake while visible;
 swipe in from a system-bar edge to reveal Android's controls. Encore doesn't
 replace the lock screen or provide an app drawer.
 
-To switch back, open Encore's gear → **Choose Home app**. When Encore is already
-Home, this opens general Android Settings instead of relying on the dedicated Home
-shortcut. Look for **Apps → Default apps → Home app** and pick your previous
-launcher (wording varies by Android build). If there is an active voice turn, tap
-**Stop** first. If you can't use Encore's gear, try revealing the system bars and
-entering Settings from Quick Settings, where available.
+**Open system settings** is separate from **Make Encore Home** and stays available
+in Encore's gear and setup checklist even when Encore is Home. It opens the
+device's Settings app (Facebook Portal Settings on Meta Portal). To switch back
+on standard Android, look for **Apps → Default apps → Home app** and pick your
+previous launcher. Some devices do not expose this menu in their Settings app.
+On Meta Portal, **Settings → Debug** is the route to USB debugging. Confirm that
+you can reopen Settings and recover the previous launcher before relying on
+Encore as Home. If there is an active voice turn, tap **Stop** first. If you can't
+use Encore's gear, try revealing the system bars and entering Settings from
+Quick Settings, where available.
 
 - **Reboot and unlock:** Android should open the selected Home app after unlock.
   Encore doesn't launch itself at boot or before unlock. Normal microphone

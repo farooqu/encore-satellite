@@ -9,8 +9,12 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
 import androidx.core.view.drawToBitmap
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -77,21 +81,52 @@ class UpdateActivityTest {
         capture("android-update-remote-disable")
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         ShadowLooper.idleMainLooper()
+        capture("android-update-remote-off")
         assertFalse(install.optedIn)
         reopen.pause().stop().destroy()
+
+        install.preferences.edit().putBoolean("remote_install", true).commit()
+        pm.setCanRequestPackageInstalls(false)
+        val paused = Robolectric.buildActivity(UpdateActivity::class.java, direct).setup()
+        capture("android-update-remote-paused")
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        ShadowLooper.idleMainLooper()
+        assertFalse(install.optedIn)
+        paused.pause().stop().destroy()
     }
 
-    @Test fun updateRequiresAnExplicitLocalActionAndInstallPermission() {
+    @Test @Config(sdk = [29, 35]) fun updateRequiresAnExplicitLocalActionAndInstallPermission() {
         val context = RuntimeEnvironment.getApplication()
         val preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         preferences.edit().clear().commit()
         val empty = Robolectric.buildActivity(UpdateActivity::class.java).setup()
         assertNotNull(ShadowAlertDialog.getLatestAlertDialog())
         assertNull(shadowOf(empty.get()).nextStartedActivity)
-        capture("android-update-empty")
+        val emptyDialog = ShadowAlertDialog.getLatestAlertDialog()
+        val bitmap = capture("android-update-empty")
+        val decor = emptyDialog.window!!.decorView as ViewGroup
+        // The Portal regression had both strings in the view tree but no visible
+        // glyphs. Check rendered ink against the light surface in each text region.
+        for (text in listOf("No downloaded update", "Choose a channel and request the APK update through Home Assistant first.")) {
+            val matches = ArrayList<View>()
+            decor.findViewsWithText(matches, text, View.FIND_VIEWS_WITH_TEXT)
+            val label = matches.single()
+            val bounds = Rect(0, 0, label.width, label.height)
+            decor.offsetDescendantRectToMyCoords(label, bounds)
+            val pixels = IntArray(bounds.width() * bounds.height())
+            bitmap.getPixels(pixels, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height())
+            assertTrue("Missing dark text: $text", pixels.any { Color.alpha(it) == 255 && Color.luminance(it) < 0.1f })
+            assertTrue("Missing light surface behind: $text", pixels.count { Color.alpha(it) == 255 && Color.luminance(it) > 0.9f } > pixels.size / 2)
+        }
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         ShadowLooper.idleMainLooper()
         empty.pause().stop().destroy()
+
+        ApkInstall(context).record(JSONObject().put("revision", Int.MAX_VALUE), "installing", "Installing verified APK; waiting for Android")
+        val busy = Robolectric.buildActivity(UpdateActivity::class.java).setup()
+        capture("android-update-busy")
+        busy.pause().stop().destroy()
+        preferences.edit().remove("attempt").commit()
 
         preferences.edit().putString("pending", """{"version":"0.2.0-incubator","channel":"stable"}""").commit()
         shadowOf(context.packageManager).setCanRequestPackageInstalls(false)
@@ -193,13 +228,14 @@ class UpdateActivityTest {
         }
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String): Bitmap {
         val directory = File("build/reports/screenshots").also { it.mkdirs() }
         // Platform dialogs aren't in Espresso's activity root hierarchy here.
         // Draw the laid-out native dialog itself, not a synthetic replacement.
-        File(directory, "$name.png").outputStream().use {
-            ShadowAlertDialog.getLatestAlertDialog().window!!.decorView.drawToBitmap()
-                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        val bitmap = ShadowAlertDialog.getLatestAlertDialog().window!!.decorView.drawToBitmap()
+        File(directory, "$name-api${RuntimeEnvironment.getApiLevel()}.png").outputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+        return bitmap
     }
 }
