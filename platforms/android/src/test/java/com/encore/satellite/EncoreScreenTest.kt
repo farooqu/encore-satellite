@@ -1,13 +1,10 @@
 package com.encore.satellite
 
 import android.graphics.BitmapFactory
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.provider.Settings
 import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
-import android.webkit.WebView
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
@@ -26,7 +23,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
@@ -36,7 +32,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.allViews
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
@@ -47,13 +42,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
-import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import java.io.File
 import javax.imageio.ImageIO
@@ -175,16 +168,16 @@ class EncoreScreenTest {
         compose.setContent {
             val current = state.value
             val step = setupStep(stage.value, current, microphone.value, !notificationsReviewed.value, true)
-            val content: (@androidx.compose.runtime.Composable (() -> Unit) -> Unit)? = if (step != null) {
-                { openDashboardSetup -> SatelliteSetup(step, current, AndroidSetupStatus(home = false, remoteInstalls = "Off"),
+            val content: (@androidx.compose.runtime.Composable () -> Unit)? = if (step != null) {
+                { SatelliteSetup(step, current, AndroidSetupStatus(home = false, remoteInstalls = "Off"),
                     onMicrophone = {}, onAppPermissions = null, onNotifications = {}, onSkipNotifications = { notificationsReviewed.value = true },
                     onPair = { state.value = current.copy(esphome = "waiting") },
                     onVoiceContinue = { stage.value = SetupStage.MUSIC },
                     onMusicEnable = { state.value = current.copy(music = MusicState(enabled = true, awaitingServer = true)) },
                     onMusicDisable = { state.value = current.copy(music = MusicState()) },
                     onMusicContinue = { stage.value = SetupStage.BLUETOOTH },
-                    onBluetooth = {}, onExtras = { stage.value = SetupStage.EXTRAS }, onDashboards = openDashboardSetup,
-                    onMakeHome = {}, onOpenSystemSettings = {}, onRemoteInstalls = {}, onDone = { stage.value = SetupStage.DONE }) }
+                    onBluetooth = {}, onExtras = { stage.value = SetupStage.EXTRAS },
+                    onChooseHome = {}, onRemoteInstalls = {}, onDone = { stage.value = SetupStage.DONE }) }
             } else null
             EncoreScreen(current, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {}, dashboardContent = content,
                 onSetup = { stage.value = SetupStage.EXTRAS }, microphonePermissionGranted = microphone.value)
@@ -206,7 +199,7 @@ class EncoreScreenTest {
         compose.onNodeWithText("Voice Incubator not connected").assertIsDisplayed()
         capture("android-first-run-voice")
         compose.onNodeWithText("Continue setup").performClick()
-        compose.onNodeWithText("Music (optional)").assertIsDisplayed()
+        compose.onNodeWithText("Media player (optional)").assertIsDisplayed()
         compose.onNodeWithText("Turn off music").assertIsDisplayed()
         capture("android-first-run-music-enabled")
         compose.onNodeWithText("Continue setup").performClick() // No server has been discovered yet.
@@ -227,7 +220,7 @@ class EncoreScreenTest {
         compose.onNodeWithTag("display-clock").assertIsDisplayed()
         compose.onNodeWithText("Allow notifications").assertDoesNotExist()
         compose.onNodeWithText("Set up Bluetooth proxy").assertDoesNotExist()
-        compose.onNodeWithText("Music (optional)").assertDoesNotExist()
+        compose.onNodeWithText("Media player (optional)").assertDoesNotExist()
 
         compose.runOnIdle { stage.value = SetupStage.MUSIC }
         compose.onNodeWithText("Turn off music").performClick()
@@ -1068,6 +1061,7 @@ class EncoreScreenTest {
         compose.onNodeWithText("Specify server").assertDoesNotExist()
         capture("android-sendspin-settings-collapsed")
         compose.onNodeWithText("Connection details").performScrollTo().performTouchInput { click() }
+        compose.onNodeWithText("Media player").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Specify server").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, enabled) }
         capture("android-sendspin-auto-off")
@@ -1324,185 +1318,10 @@ class EncoreScreenTest {
         assertFalse(trustedNavigation(moved, "$origin/lovelace/home"))
     }
 
-    @Test fun dashboardSetupChoosesAnAdvertisedServerThenSavesASignedInView() {
-        val nsd = shadowOf(RuntimeEnvironment.getApplication().getSystemService(NsdManager::class.java))
-        val serviceType = "_home-assistant._tcp."
-        val home = homeAssistantService("Home", "https://home.example:8443/")
-        val other = homeAssistantService("Workshop")
-        val setup = showDashboardSetup()
-        assertNull(nsd.getDiscoveryListeners(serviceType))
-        compose.onNodeWithText("Set up dashboards").performClick()
-        compose.onNodeWithText("Looking for Home Assistant", substring = true).assertIsDisplayed()
-        compose.runOnIdle {
-            val browse = nsd.getDiscoveryListeners(serviceType)!!.single()
-            browse.onServiceFound(home)
-            browse.onServiceFound(other)
-        }
-        compose.runOnIdle { nsd.getResolveListeners(home)!!.single().onServiceResolved(home) }
-        compose.runOnIdle { nsd.getResolveListeners(other)!!.single().onServiceResolved(other) }
-        compose.onNodeWithText("https://home.example:8443").assertIsDisplayed()
-        compose.onNodeWithText("http://192.168.1.42:8123").assertIsDisplayed()
-        compose.onNodeWithTag("dashboard").assertDoesNotExist() // Discovery doesn't open an endpoint.
-        capture("android-setup-dashboard-found")
-        compose.onNodeWithText("Home").performClick()
-        compose.runOnIdle { assertNull(nsd.getDiscoveryListeners(serviceType)) }
-        val save = compose.onNodeWithText("Save").assertIsNotEnabled()
-        compose.onNodeWithText("Sign in to Home Assistant", substring = true).assertIsDisplayed()
-        compose.onNodeWithTag("dashboard-choices").assertDoesNotExist()
-        val signIn = compose.runOnIdle { shadowOf(setup().allViews.filterIsInstance<WebView>().single()) }
-        assertEquals("https://home.example:8443/", signIn.lastLoadedUrl)
-        compose.waitUntil { signIn.lastEvaluatedJavascriptCallback != null }
-        compose.runOnIdle { signIn.lastEvaluatedJavascriptCallback.onReceiveValue("null") }
-        save.assertIsNotEnabled()
-        // Robolectric doesn't run the HA frontend. Supply its authenticated catalog result.
-        compose.runOnIdle { signIn.lastEvaluatedJavascriptCallback.onReceiveValue(
-            """[{"url":"/lovelace/entry","title":"Overview · Entry"}]""") }
-        compose.onNodeWithText("Overview · Entry").performClick().assertIsOn()
-        capture("android-setup-dashboard-chosen")
-        save.performClick()
-        compose.onNodeWithText("Finish setup").assertIsDisplayed()
-        compose.onNodeWithText("Done").performScrollTo().performClick()
-        compose.onNodeWithTag("dashboard-carousel").assertIsDisplayed()
-        compose.runOnIdle {
-            val display = setup().allViews.filterIsInstance<WebView>().single()
-            assertEquals("https://home.example:8443/lovelace/entry", shadowOf(display).lastLoadedUrl)
-        }
-    }
-
-    @Test fun dashboardSetupWithNoResultsAcceptsAManualAddressOrCanBeSkipped() {
-        val nsd = shadowOf(RuntimeEnvironment.getApplication().getSystemService(NsdManager::class.java))
-        val serviceType = "_home-assistant._tcp."
-        val setup = showDashboardSetup()
-        compose.onNodeWithText("Set up dashboards").performClick()
-        compose.runOnIdle { ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS) }
-        compose.onNodeWithText("No Home Assistant servers found.").assertIsDisplayed()
-        compose.runOnIdle { assertNull(nsd.getDiscoveryListeners(serviceType)) }
-        capture("android-setup-dashboard-manual")
-        compose.onNodeWithText("Search again").performClick()
-        compose.onNodeWithText("Looking for Home Assistant", substring = true).assertIsDisplayed()
-        val address = compose.onNodeWithText("Home Assistant address")
-        val signIn = compose.onNodeWithText("Sign in").assertIsNotEnabled()
-        address.performTextInput("https://ha.example/lovelace/entry")
-        signIn.assertIsNotEnabled()
-        address.performTextReplacement("https://ha.example:9443/")
-        signIn.performClick()
-        compose.runOnIdle {
-            assertNull(nsd.getDiscoveryListeners(serviceType))
-            assertEquals("https://ha.example:9443/", shadowOf(setup().allViews.filterIsInstance<WebView>().single()).lastLoadedUrl)
-        }
-        compose.onNodeWithText("Back").performClick()
-        val listener = compose.runOnIdle { nsd.getDiscoveryListeners(serviceType)!!.single() }
-        compose.onNodeWithText("Back to setup").performClick()
-        val stale = homeAssistantService("Stale")
-        compose.runOnIdle {
-            assertNull(nsd.getDiscoveryListeners(serviceType))
-            listener.onServiceFound(stale)
-        }
-        compose.runOnIdle { assertNull(nsd.getResolveListeners(stale)) }
-        compose.onNodeWithText("Done").performScrollTo().performClick()
-        compose.onNodeWithTag("display-clock").assertIsDisplayed()
-    }
-
-    @Test fun advertisedHomeAssistantAddressesKeepTlsNamesAndDoNotDowngradeInvalidUrls() {
-        val service = homeAssistantService("Home", "https://internal.example:8443/").apply {
-            setAttribute("external_url", "https://external.example")
-        }
-        assertEquals("https://internal.example:8443", advertisedHomeAssistantOrigin(service))
-        service.removeAttribute("internal_url")
-        assertEquals("https://external.example", advertisedHomeAssistantOrigin(service))
-        service.removeAttribute("external_url")
-        service.setAttribute("internal_url", "https://user@internal.example:8443/")
-        assertNull(advertisedHomeAssistantOrigin(service))
-        service.removeAttribute("internal_url")
-        assertEquals("http://192.168.1.42:8123", advertisedHomeAssistantOrigin(service))
-    }
-
-    @Suppress("DEPRECATION")
-    private fun homeAssistantService(name: String, internalUrl: String? = null) = NsdServiceInfo().apply {
-        serviceName = name
-        serviceType = "_home-assistant._tcp."
-        host = InetAddress.getByName("192.168.1.42")
-        port = 8123
-        if (internalUrl != null) setAttribute("internal_url", internalUrl)
-    }
-
-    private fun showDashboardSetup(): () -> View {
-        val done = mutableStateOf(false)
-        lateinit var root: View
-        compose.setContent {
-            root = LocalView.current.rootView
-            val state = ready().copy(esphome = "paired")
-            EncoreScreen(state, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {},
-                dashboardContent = if (done.value) null else { openDashboardSetup ->
-                    SatelliteSetup(SetupStep.EXTRAS, state, AndroidSetupStatus(), onMicrophone = {}, onAppPermissions = null,
-                        onNotifications = {}, onSkipNotifications = {}, onPair = {}, onVoiceContinue = {}, onMusicEnable = {},
-                        onMusicDisable = {}, onMusicContinue = {}, onBluetooth = {}, onExtras = {},
-                        onDashboards = openDashboardSetup, onMakeHome = {}, onOpenSystemSettings = {},
-                        onRemoteInstalls = {}, onDone = { done.value = true })
-                })
-        }
-        return { root }
-    }
-
     @Test fun landscapeClockFillsDisplayWithoutVoiceStatus() = checkClock("24", "landscape")
 
     @Test @Config(qualifiers = "w400dp-h700dp-mdpi")
     fun portraitClockFitsTimeWithAmPm() = checkClock("12", "portrait")
-
-    @Test @Config(sdk = [30], qualifiers = "w480dp-h480dp-round-mdpi")
-    fun roundClockDockAndSettingsStayInsideTheDisplay() {
-        assertTrue(RuntimeEnvironment.getApplication().resources.configuration.isScreenRound)
-        val state = mutableStateOf(ready())
-        compose.setContent {
-            EncoreScreen(state.value, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {})
-        }
-        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        val center = root.center
-        val radius = minOf(root.width, root.height) / 2f
-        fun assertOnPanel(node: SemanticsNodeInteraction) {
-            val bounds = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            for (corner in listOf(bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight)) {
-                assertTrue("$corner lies outside the panel centered at $center", (corner - center).getDistance() < radius)
-            }
-        }
-
-        assertOnPanel(compose.onNodeWithTag("display-clock-time"))
-        capture("android-rook-clock")
-        compose.onNodeWithTag("satellite-display").performTouchInput { click() }
-        val settings = compose.onNodeWithTag("open-settings")
-        assertOnPanel(settings)
-        assertOnPanel(compose.onNodeWithTag("talk"))
-        capture("android-rook-controls")
-        settings.performTouchInput { click() }
-        val done = compose.onNodeWithText("Done")
-        assertOnPanel(done)
-        assertOnPanel(compose.onNodeWithTag("settings-screen"))
-        capture("android-rook-settings")
-        compose.onNodeWithText("Connection details").performScrollTo().performClick()
-        val server = compose.onNodeWithText("Specify server").performScrollTo()
-        assertOnPanel(server)
-        capture("android-rook-settings-scrolled")
-        server.performClick()
-        compose.onNodeWithText("Host and port").assertIsDisplayed()
-        compose.onNodeWithText("Save and connect").assertIsDisplayed()
-        capture("android-rook-server-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        done.performClick()
-        compose.onNodeWithTag("display-clock").assertIsDisplayed()
-
-        compose.runOnIdle {
-            state.value = ready().copy(voiceActive = true, invocation = "manual", phase = "working",
-                heard = "Turn on the kitchen lights.")
-        }
-        assertOnPanel(compose.onNodeWithTag("stop"))
-        capture("android-rook-voice")
-        compose.runOnIdle {
-            state.value = ready().copy(alert = true, voiceActive = true, outputOwner = "alert", outputState = "playing",
-                ring = RingingAlert(40, "Tea", 1))
-        }
-        assertOnPanel(compose.onNodeWithTag("stop-alert"))
-        capture("android-rook-alert")
-    }
 
     private fun checkClock(format: String, orientation: String) {
         Settings.System.putString(RuntimeEnvironment.getApplication().contentResolver, Settings.System.TIME_12_24, format)

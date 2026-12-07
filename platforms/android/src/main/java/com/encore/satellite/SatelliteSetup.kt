@@ -3,21 +3,16 @@ package com.encore.satellite
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 
 internal enum class SetupStage { NEW, CORE, MUSIC, BLUETOOTH, EXTRAS, DONE }
 internal enum class SetupStep { MICROPHONE, NOTIFICATIONS, PAIR, VOICE, MUSIC, BLUETOOTH, EXTRAS }
@@ -58,8 +53,8 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
 @Composable internal fun SatelliteSetup(step: SetupStep, state: EncoreState, android: AndroidSetupStatus,
     onMicrophone: () -> Unit, onAppPermissions: (() -> Unit)?, onNotifications: () -> Unit, onSkipNotifications: () -> Unit,
     onPair: () -> Unit, onVoiceContinue: () -> Unit, onMusicEnable: () -> Unit, onMusicDisable: () -> Unit, onMusicContinue: () -> Unit,
-    onBluetooth: () -> Unit, onExtras: () -> Unit, onDashboards: () -> Unit,
-    onMakeHome: () -> Unit, onOpenSystemSettings: () -> Unit, onRemoteInstalls: () -> Unit, onDone: () -> Unit) {
+    onBluetooth: () -> Unit, onExtras: () -> Unit,
+    onChooseHome: () -> Unit, onRemoteInstalls: () -> Unit, onDone: () -> Unit) {
     BackHandler(enabled = step == SetupStep.EXTRAS, onBack = onDone)
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
         val landscape = maxWidth > maxHeight
@@ -71,7 +66,7 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
                 SetupStep.NOTIFICATIONS -> "Notifications (optional)"
                 SetupStep.PAIR -> "Home Assistant setup"
                 SetupStep.VOICE -> "Connect voice"
-                SetupStep.MUSIC -> "Music (optional)"
+                SetupStep.MUSIC -> "Media player (optional)"
                 SetupStep.BLUETOOTH -> "Bluetooth proxy"
                 SetupStep.EXTRAS -> "Finish setup"
             }
@@ -135,14 +130,15 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
                     SetupText("All of these are optional. Open Setup from Encore Settings to revisit them.")
                     HorizontalDivider()
                     SetupHeading("Dashboards")
-                    SetupText("Encore shows a clock when no dashboard is selected. Find your Home Assistant server, sign in, and choose dashboard views by name.")
-                    TextButton(onClick = onDashboards) { Text("Set up dashboards") }
+                    SetupText("Encore shows a clock when no dashboard is selected. After setup, open Settings → Dashboards to choose views by name.")
                     HorizontalDivider()
                     SetupHeading("Android Home")
-                    SetupText(if (android.home == true) "Encore is your Home app. System settings are still available below."
-                        else "Keep your launcher, or make Encore the app that opens when you press Home. This is not kiosk mode.")
-                    TextButton(onClick = onOpenSystemSettings) { Text("Open system settings") }
-                    if (android.home != true) TextButton(onClick = onMakeHome) { Text("Make Encore Home") }
+                    SetupText(when (android.home) {
+                        true -> "Encore is your Home app. You can switch back to your previous launcher in Android."
+                        false -> "Keep your launcher, or choose Encore Incubator to open it when you press Home. This is not kiosk mode."
+                        null -> "Android hasn’t reported a Home app. You can check or change it in Android Settings. This is not kiosk mode."
+                    })
+                    TextButton(onClick = onChooseHome) { Text("Choose Home app") }
                     HorizontalDivider()
                     SetupHeading("Advanced · Updates")
                     SetupText(when {
@@ -153,56 +149,6 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
                     if (android.remoteInstalls != null) TextButton(onClick = onRemoteInstalls) { Text("Remote install settings") }
                     Button(onClick = onDone) { Text("Done") }
                 }
-            }
-        }
-    }
-}
-
-@Composable internal fun DashboardServerSetup(initialAddress: String, onSelect: (String) -> Unit, onClose: () -> Unit) {
-    val context = LocalContext.current
-    var servers by remember { mutableStateOf(emptyList<HomeAssistantServer>()) }
-    var searching by remember { mutableStateOf(true) }
-    var scan by remember { mutableIntStateOf(0) }
-    val discovery = remember(context) { HomeAssistantDiscovery(context) { found, active ->
-        servers = found
-        searching = active
-    } }
-    LifecycleResumeEffect(discovery, scan) {
-        discovery.start()
-        onPauseOrDispose { discovery.stop() }
-    }
-    var address by rememberSaveable(initialAddress) { mutableStateOf(initialAddress) }
-    val manualOrigin = homeAssistantOrigin(address)
-    BackHandler(onBack = onClose)
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Choose a Home Assistant server", style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.semantics { heading() })
-            SetupText("Choose the server you trust and check its address before signing in.")
-            SetupText("Prefer HTTPS. Use HTTP only on a trusted network.")
-            if (searching || servers.isEmpty()) {
-                SetupText(if (searching) "Looking for Home Assistant on this network…" else "No Home Assistant servers found.",
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
-            servers.forEach { server ->
-                OutlinedButton(onClick = { onSelect(server.origin) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text(server.name)
-                        Text(server.origin, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-            if (!searching) TextButton(onClick = { scan++ }) { Text("Search again") }
-            HorizontalDivider()
-            OutlinedTextField(address, { address = it }, label = { Text("Home Assistant address") }, singleLine = true,
-                placeholder = { Text("https://home.example") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                supportingText = { Text("Enter the server address if you don't see it above.") },
-                modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { manualOrigin?.let(onSelect) }, enabled = manualOrigin != null) { Text("Sign in") }
-                TextButton(onClick = onClose) { Text("Back to setup") }
             }
         }
     }

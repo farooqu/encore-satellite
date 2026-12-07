@@ -30,7 +30,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -39,7 +38,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -68,9 +66,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     onPairHomeAssistant: () -> Unit = {},
     microphonePermissionGranted: Boolean = true,
     dashboardAuth: DashboardAuth? = null,
-    dashboardContent: (@Composable (openDashboardSetup: () -> Unit) -> Unit)? = null,
-    onMakeHome: (() -> Unit)? = null, onOpenSystemSettings: () -> Unit = {},
-    onNotificationSettings: () -> Unit = {}, onSetup: () -> Unit = {},
+    dashboardContent: (@Composable () -> Unit)? = null,
+    onChooseHome: () -> Unit = {}, onNotificationSettings: () -> Unit = {}, onSetup: () -> Unit = {},
     onStopAlert: (Long) -> Unit = { onStop() }, onMusicRevoke: () -> Unit = {}) {
     val voiceVisible = state.interactionVisible || state.microphoneVisible
     val runningTimers = state.timers.takeIf { state.running && state.connected && state.voiceKnown }.orEmpty()
@@ -93,9 +90,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     val sheetVisible = ringing || (!legacyVisible && timersExpanded)
     val foregroundVisible = overlayVisible || sheetVisible || legacyVisible
     var settingsVisible by remember(foregroundVisible) { mutableStateOf(false) }
-    var dashboardSetupOpen by remember(dashboardContent != null) { mutableStateOf(false) }
-    val dashboardSetupVisible = dashboardSetupOpen && !foregroundVisible && !settingsVisible
-    var pickerOrigin by remember(settingsVisible, dashboardSetupOpen) { mutableStateOf<String?>(null) }
+    var pickerOrigin by remember(settingsVisible) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val displayPrefs = remember(context) { context.getSharedPreferences("dashboard-display", Context.MODE_PRIVATE) }
     var selection by remember(displayPrefs) {
@@ -121,12 +116,10 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
         if (panel?.finished == false) onStop()
     }
     fun stopAlert() = onStopAlert(state.ring?.sequence ?: 0L)
-    val round = LocalConfiguration.current.isScreenRound
     MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Color(0xff152330))) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).roundSafeArea()) {
-            val landscape = !round && maxWidth > maxHeight
-            val displayCovered = settingsVisible || dashboardSetupVisible
-            val swipeEnabled = !displayCovered && !foregroundVisible && !pendingWake
+        BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
+            val landscape = maxWidth > maxHeight
+            val swipeEnabled = !settingsVisible && !foregroundVisible && !pendingWake
             var dockTap by remember(swipeEnabled) { mutableIntStateOf(0) }
             LaunchedEffect(dockTap) {
                 if (dockTap != 0) {
@@ -150,14 +143,14 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                 }
             } else Modifier
             Box(Modifier.fillMaxSize().testTag("satellite-display").semantics {
-                if (displayCovered) hideFromAccessibility()
+                if (settingsVisible) hideFromAccessibility()
                 else if (swipeEnabled && dockTap == 0) {
                     customActions = listOf(CustomAccessibilityAction("Show satellite controls") { dockTap++; true })
                 }
-            }.focusProperties { canFocus = !displayCovered }.then(revealDock)) {
+            }.focusProperties { canFocus = !settingsVisible }.then(revealDock)) {
                 Box(Modifier.fillMaxSize().semantics { if (overlayVisible) hideFromAccessibility() }
                     .focusProperties { canFocus = !overlayVisible }) {
-                    if (dashboardContent != null) dashboardContent { dashboardSetupOpen = true }
+                    if (dashboardContent != null) dashboardContent()
                     else Dashboard(state, microphonePermissionGranted, onStart, onPairHomeAssistant,
                         dashboardAuth, settingsVisible || overlayVisible, displayOrigin, displayPages, swipeEnabled, reducedMotion,
                         nowPlaying = if (showMusic) ({ minimize ->
@@ -171,7 +164,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                             }
                         })
                 }
-                if (!displayCovered && !sheetVisible && !overlayVisible && (legacyVisible || pendingWake || dockTap != 0)) {
+                if (!settingsVisible && !sheetVisible && !overlayVisible && (legacyVisible || pendingWake || dockTap != 0)) {
                     val buttons: @Composable () -> Unit = {
                         val startMicrophone = state.running && !state.microphoneReady && !state.muted
                         val primaryAction = when {
@@ -217,7 +210,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                             Icon(painterResource(R.drawable.ic_satellite_settings), contentDescription = "Settings")
                         }
                     }
-                    val dock = Modifier.navigationBarsPadding().padding(if (round) 4.dp else 16.dp)
+                    val dock = Modifier.navigationBarsPadding().padding(16.dp)
                     if (landscape) Column(Modifier.align(AbsoluteAlignment.CenterRight).then(dock),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) { buttons() }
                     else Row(Modifier.align(Alignment.BottomCenter).then(dock),
@@ -248,28 +241,12 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     else -> lightColorScheme()
                 }
                 MaterialTheme(colorScheme = colors) {
-                    Surface(Modifier.fillMaxSize().testTag("settings-screen").semantics { paneTitle = "Satellite settings" },
-                        shape = if (round) MaterialTheme.shapes.extraLarge else RectangleShape) {
+                    Surface(Modifier.fillMaxSize().testTag("settings-screen").semantics { paneTitle = "Satellite settings" }) {
                         if (choosing != null) DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
                             dashboardAuth, ::closePicker) { saveDisplay(choosing, it); closeSettings() }
                         else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
-                            onUpdateRequest, dashboardAuth, onMakeHome, onOpenSystemSettings, onNotificationSettings, { closeSettings(); onSetup() },
-                            onMusicRevoke, ::closeSettings,
+                            onUpdateRequest, dashboardAuth, onChooseHome, onNotificationSettings, { closeSettings(); onSetup() }, onMusicRevoke, ::closeSettings,
                             displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) })
-                    }
-                }
-            } else if (dashboardSetupVisible) {
-                val choosing = pickerOrigin
-                Surface(Modifier.fillMaxSize()) {
-                    if (choosing == null) DashboardServerSetup(displayOrigin, { pickerOrigin = it }, { dashboardSetupOpen = false })
-                    else {
-                        BackHandler(onBack = ::closePicker)
-                        DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
-                            dashboardAuth, ::closePicker, closeLabel = "Back") {
-                            saveDisplay(choosing, it)
-                            closePicker()
-                            dashboardSetupOpen = false
-                        }
                     }
                 }
             } else if (pendingWake) {
@@ -288,14 +265,13 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             if (ringing) {
                 MuteButton(state, onMuted, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp))
             }
-            if (!displayCovered && !overlayVisible && state.problem.isNotEmpty()) {
+            if (!settingsVisible && !overlayVisible && state.problem.isNotEmpty()) {
                 SatelliteNotice(state.problem, onDismiss, Modifier.align(Alignment.TopCenter).statusBarsPadding()
                     .padding(start = 20.dp, end = if (ringing) 84.dp else 20.dp, top = 4.dp, bottom = 4.dp))
             }
         }
         dashboardAuth?.attempt?.let { attempt ->
-            val authOrigin = if (dashboardSetupOpen) pickerOrigin.takeIf { dashboardSetupVisible } else pickerOrigin ?: displayOrigin
-            if (attempt.origin == authOrigin) DashboardEnrollmentDialog(state.name, attempt.origin, attempt.qr,
+            if (attempt.origin == (pickerOrigin ?: displayOrigin)) DashboardEnrollmentDialog(state.name, attempt.origin, attempt.qr,
                 attempt.candidate?.name(), attempt.error, onCancel = dashboardAuth::cancel,
                 onAccept = { dashboardAuth.accept(attempt) }, onRetry = { dashboardAuth.start(attempt.origin) })
             else if (state.running) LaunchedEffect(attempt) { dashboardAuth.cancel() }
@@ -376,9 +352,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             }
         }
     }
-    val round = LocalConfiguration.current.isScreenRound
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff19343b), Ink)))
-        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape || round) 64.dp else 128.dp),
+        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape) 64.dp else 128.dp),
         contentAlignment = Alignment.Center) {
         val coverSize = if (landscape) minOf((maxWidth - 120.dp) * .42f, maxHeight * .78f, 440.dp)
             else minOf(maxWidth - 56.dp, maxHeight * .40f, 380.dp)
@@ -401,7 +376,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     }
                 }
             } else {
-                Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = if (round) 8.dp else 28.dp),
+                Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     artwork(Modifier.size(coverSize))
                     details(Modifier.fillMaxWidth())
@@ -570,8 +545,7 @@ internal fun trustedNavigation(origin: String, value: String): Boolean {
 
 @Composable
 internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit) {
-    val scroll = if (LocalConfiguration.current.isScreenRound) Modifier.verticalScroll(rememberScrollState()) else Modifier
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).then(scroll).padding(32.dp),
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(32.dp),
         verticalArrangement = Arrangement.Center) {
         Text("Dashboard sign-in needed", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
         Text("Sign in to Home Assistant again. Your dashboards are still saved.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -584,8 +558,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
     musicToken: () -> String, onMusicEnable: (String?) -> Unit, onMusicDisconnect: () -> Unit,
     onMusicCommand: (String) -> Unit, onUpdate: () -> Unit, onBluetooth: () -> Unit,
     onUpdateRequest: (Boolean) -> Unit, auth: DashboardAuth?,
-    onMakeHome: (() -> Unit)?, onOpenSystemSettings: () -> Unit,
-    onNotificationSettings: () -> Unit, onSetup: () -> Unit, onMusicRevoke: () -> Unit, close: () -> Unit,
+    onChooseHome: () -> Unit, onNotificationSettings: () -> Unit, onSetup: () -> Unit, onMusicRevoke: () -> Unit, close: () -> Unit,
     displayOrigin: String, displayPages: List<DashboardPage>, chooseDashboards: (String) -> Unit,
     updateDashboards: (List<DashboardPage>) -> Unit) {
     var details by remember { mutableStateOf(false) }
@@ -609,8 +582,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
             Column {
                 Text("Device", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 SettingsAction("Device setup", onClick = onSetup)
-                SettingsAction("Open system settings", onClick = onOpenSystemSettings)
-                if (onMakeHome != null) SettingsAction("Make Encore Home", "Open Encore when you press Home.", onClick = onMakeHome)
+                SettingsAction("Choose Home app", "Set which app opens when you press Home.") { close(); onChooseHome() }
                 SettingsAction("Manage notifications") { close(); onNotificationSettings() }
                 SettingsAction("Bluetooth proxy", onClick = onBluetooth)
             }
@@ -647,7 +619,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                 var serverDraft by remember { mutableStateOf<String?>(null) }
                 serverDraft?.let { draft ->
                     val endpoint = MusicEndpoint.manual(draft)
-                    DisplayAlertDialog(onDismissRequest = { serverDraft = null }, title = { Text("Specify a Sendspin server") },
+                    AlertDialog(onDismissRequest = { serverDraft = null }, title = { Text("Specify a Sendspin server") },
                         text = {
                             OutlinedTextField(draft, { serverDraft = it }, label = { Text("Host and port") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true, isError = draft.isNotBlank() && endpoint == null,
@@ -660,11 +632,11 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                         },
                         dismissButton = { TextButton(onClick = { serverDraft = null }) { Text("Cancel") } })
                 }
-                if (revoke) DisplayAlertDialog(onDismissRequest = { revoke = false }, title = { Text("Revoke Sendspin pairing?") },
+                if (revoke) AlertDialog(onDismissRequest = { revoke = false }, title = { Text("Revoke Sendspin pairing?") },
                     text = { Text("Music turns off, all trusted servers are removed, and the old pairing token stops working.") },
                     confirmButton = { TextButton(onClick = { revoke = false; musicSecret = ""; onMusicRevoke() }) { Text("Revoke pairing") } },
                     dismissButton = { TextButton(onClick = { revoke = false }) { Text("Cancel") } })
-                Text("Sendspin", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text("Media player", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 val status = if (state.music.enabled) "Sendspin · ${state.music.status}"
                     else if (state.manualMusicServer == null) "Off · finds a Sendspin server on this network when enabled" else "Off"
                 Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -7,7 +7,6 @@ use the [Assistant app](../android-assistant/README.md).
 We installed the signed 0.1.63 APK on a Galaxy Tab A7 Lite (SM-T220, Android
 14, LineageOS 21 GSI) and reached **Pair with Home Assistant**. We stopped
 before pairing, voice, or OTA tests. We haven't verified a Meta Portal install.
-The primary Android target is the [2017 Echo Spot (Rook) on Amazon-OSS LineageOS](../rook/README.md#android-apk-on-amazon-oss-lineageos).
 
 ## Install the signed APK
 
@@ -301,14 +300,10 @@ these devices, acoustic timings or model-backed enrollment/training.
    and confirm you hear a reply. Then assign a wake word in Incubator and try it
    separately. If Talk works but wake doesn't, check model assignment and mic
    readiness rather than repeating ESPHome pairing.
-   First-run setup then offers Sendspin music and, on supported hardware, the
+   First-run setup then offers the media player and, on supported hardware, the
    Bluetooth proxy. The proxy defaults On but needs local access
    and scan approval. Dashboard, Android Home and remote installs are optional.
-   On **Finish setup**, tap **Set up dashboards** to look for Home Assistant
-   servers advertised on the local network. Check the address before choosing a
-   server and signing in, or enter the address manually if discovery doesn't
-   find yours. Select the dashboard views you want and tap **Save**. Choose
-   **Done** to finish, with or without a dashboard. **Settings → Device setup**
+   Choose **Done** to use Encore without a dashboard; **Settings → Device setup**
    reopens the checklist.
 4. Tap the Encore display, then open **Settings → Dashboards**. Enter the Home
    Assistant server address (for example `https://home.example`) and tap **Choose dashboards**.
@@ -349,8 +344,8 @@ these devices, acoustic timings or model-backed enrollment/training.
      sign out from that tablet's dashboard. No need to re-pair ESPHome.
    Manual sign-in still works, including when the QR flow is unavailable. The
    tablet WebView permits only same-origin navigation (no external-IdP allowlist).
-5. Sendspin is on by default after pairing with Home Assistant. On a fresh
-   tablet, choose **Continue setup** at **Music (optional)** to keep it on, or
+5. The media player is on by default after pairing with Home Assistant. On a fresh
+   tablet, choose **Continue setup** at **Media player (optional)** to keep it on, or
    **Turn off music** if you don't want it. You can change this later in
    **Settings → Connection details** on the tablet or with **Sendspin music**
    under the tablet's ESPHome device configuration in Home Assistant.
@@ -399,24 +394,19 @@ saved local Stop. The screen stays awake while the Activity is visible.
 ## Use Encore as the Android Home screen
 
 Encore still opens as a regular app from the existing launcher. To make it the
-tablet's Home screen, open Encore's gear → **Make Encore Home** and confirm in
-Android. On devices without the Home approval prompt, select **Encore Incubator**
-in Android's Home app picker. Encore does not change the default itself.
+tablet's Home screen, open Encore's gear → **Choose Home app**, then select
+**Encore Incubator** in Android. Encore does not change the default itself.
 Once selected, the Home button or gesture returns to Encore instead of the old
 launcher. The dashboard is fullscreen and keeps the screen awake while visible;
 swipe in from a system-bar edge to reveal Android's controls. Encore doesn't
 replace the lock screen or provide an app drawer.
 
-**Open system settings** is separate from **Make Encore Home** and stays available
-in Encore's gear and setup checklist even when Encore is Home. It opens the
-device's Settings app (Facebook Portal Settings on Meta Portal). To switch back
-on standard Android, look for **Apps → Default apps → Home app** and pick your
-previous launcher. Some devices do not expose this menu in their Settings app.
-On Meta Portal, **Settings → Debug** is the route to USB debugging. Confirm that
-you can reopen Settings and recover the previous launcher before relying on
-Encore as Home. If there is an active voice turn, tap **Stop** first. If you can't
-use Encore's gear, try revealing the system bars and entering Settings from
-Quick Settings, where available.
+To switch back, open Encore's gear → **Choose Home app** and select the previous
+launcher. If there is an active voice turn, tap **Stop** first. **Open Android
+settings** also gives you a way out; look for **Apps → Default apps → Home app**
+(wording varies by Android build). If the dedicated Home settings page is missing,
+Encore opens general Android settings instead. If you can't use Encore's gear,
+try revealing the system bars and entering Settings from Quick Settings.
 
 - **Reboot and unlock:** Android should open the selected Home app after unlock.
   Encore doesn't launch itself at boot or before unlock. Normal microphone
