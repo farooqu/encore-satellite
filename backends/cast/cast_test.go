@@ -34,7 +34,7 @@ func serving(t *testing.T, data []byte) *Server {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	server, err := Listen(ctx, bundle, 0)
+	server, err := Listen(ctx, bundle, 0, "test-device", "Test speaker")
 	if err != nil {
 		t.Fatal(err)
 	}

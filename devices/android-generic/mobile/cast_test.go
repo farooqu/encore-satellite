@@ -48,7 +48,8 @@ func TestCastReceiverServesAnImportedBundleOnlyWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	txt := map[string]string{}
-	for _, r := range ad.Attributes {
+	for i := range ad.AttributeCount() {
+		r := ad.Attribute(i)
 		txt[r.Key] = r.Value
 	}
 	if ad.Port == 0 || txt["fn"] != "Encore" || txt["md"] != "Audio Speaker" || txt["ca"] != "199428" ||

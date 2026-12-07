@@ -27,7 +27,8 @@ using existing trust or lets Music Assistant pair automatically if needed.
 There is no separate pairing button.
 
 On the tablet, this setting is labeled **Media player**; the ESPHome name stays
-unchanged to preserve the Home Assistant entity. The player supports Sendspin only.
+unchanged to preserve the Home Assistant entity. The tablet supports Sendspin and
+experimental Google Cast playback from YouTube Music.
 
 Android's Cast lifecycle is gated on both **Media player** being enabled and an
 authorized receiver being supplied to `EncoreService`. With **Media player** on, the
@@ -55,18 +56,37 @@ bytes, the server presents exactly those bytes, and a real Cast sender library
 connects and reads the receiver state. Not yet observed on a device: the stock Android Cast sender accepting the tablet, and DNS-SD
 discovery through Android's registrar.
 
-No Cast application is registered. A sender can discover the tablet, authenticate and
-read its receiver state, but every application launch, including YouTube Music, is
-refused, so nothing plays yet. **TODO (Android Google Cast):** add application
-providers, starting with YouTube Music, and resolve playable audio without yt-dlp.
+### Cast from YouTube Music on Android
 
-Keep Cast independent of Sendspin's ESPHome pairing gate when connecting its
-playback and setup UI. Once an application plays, route its playback state and transport
-controls through Encore's Android player controls and audio focus. Turning **Media player** off must stop playback and take both
-inputs offline. On a physical Android tablet, verify discovery, audible
-playback, pause, skip, and switch-off from the stock Android YouTube Music
-app, with neither Home Assistant nor Music Assistant running. Linux is out of
-scope for this integration.
+With **Media player** on, put the tablet and phone on the same trusted LAN, then
+select the tablet from the stock Android YouTube Music app's Cast picker. Neither
+Home Assistant, Music Assistant nor ESPHome pairing is needed. **Turn off music**
+in **Settings → Connection details** stops the Cast session and Sendspin, if running.
+
+Encore advertises the YouTube Music service subtype on its existing speaker identity
+and accepts only Cast app `2DB7CC49`. The phone links to Encore's YouTube Music Lounge
+screen; the tablet follows the queue and asks YouTube for direct AAC audio. Android
+decodes and plays that stream locally. No audio is relayed through the phone, and no
+`yt-dlp`, browser runtime, or third-party resolver service is required. The phone's
+play, pause, seek, skip and volume reach the receiver; the receiver reports timing and
+state from its decoder. Encore's Now Playing controls use the same session and audio
+focus. Losing the Cast TCP connection alone does not stop the Lounge session.
+
+This is an experimental integration with undocumented YouTube endpoints. Tracks for
+which the direct API returns no playable AAC, including some restricted content, fail
+rather than falling back to another extractor. Cast is a LAN control surface; it is not
+isolated by Home Assistant pairing. Other Cast applications (including ordinary YouTube),
+speaker groups, and Linux do not use this path.
+
+The Music subtype, Cast launch and Lounge handshake follow the
+[Vibecast audio receiver](https://github.com/Allcrafter1/vibecast/tree/475562194a9e06fcb1192238c2d6591c6b309e55)
+and the lab results above. The Go protocol tests use a simulated sender, Lounge and
+decoder reports. Physical acceptance is separate: build and install `android-generic`,
+leave both assistant servers off, and confirm the stock app discovers the tablet once,
+starts audible music, pauses/resumes, seeks, skips and advances at track end. Change
+the volume and wait to check it stays put. Lock the phone, then unlock and reconnect
+without replacing the playing session. Finally disconnect from the phone and toggle
+**Media player** off on the tablet; audio should stop and service discovery should withdraw.
 
 ## Automatic pairing through Home Assistant
 

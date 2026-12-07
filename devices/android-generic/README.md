@@ -350,9 +350,10 @@ these devices, acoustic timings or model-backed enrollment/training.
    **Settings → Connection details** on the tablet or with **Sendspin music**
    under the tablet's ESPHome device configuration in Home Assistant.
    With the media player on, the tablet also advertises itself as a Google Cast
-   audio speaker using an experimental shared identity. Senders can connect, but no
-   Cast application plays yet; see [Sendspin music on Encore](../../docs/sendspin-targets.md)
-   for what works and what can stop it.
+   audio speaker using an experimental shared identity. Cast from the Android YouTube
+   Music app on the same network without Home Assistant or Music Assistant. See
+   [Cast from YouTube Music on Android](../../docs/sendspin-targets.md#cast-from-youtube-music-on-android)
+   for requirements and current verification status.
    With [automatic pairing](../../docs/sendspin-targets.md#automatic-pairing-through-home-assistant)
    configured, Music Assistant pairs without token entry, and you can finish
    tablet setup without waiting for it to connect.

@@ -67,9 +67,8 @@ internal class CastAuthorizationImport(private val directory: File, private val 
  * CastHost supplies the receiver that the Media player setting gates. Its
  * authorization is the lab's imported device-authentication responses: the
  * engine checks every recorded response before serving any, and moves to the
- * next recorded identity as each short-lived certificate expires. No
- * application is registered, so senders can connect and read the receiver's
- * state but cannot launch one.
+ * next recorded identity as each short-lived certificate expires. Playback is
+ * separate: the runtime owns the YouTube Music session and CastAudio decodes it.
  *
  * update and the AuthorizedCastReceiver run on the main thread; importing and
  * checking the bundle runs off it.
@@ -114,7 +113,9 @@ internal class CastHost(context: Context, private val engine: Runtime, private v
             return false
         }
         val listener = object : NsdManager.RegistrationListener {
-            override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) = denied("Cast discovery unavailable ($code)")
+            override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {
+                main.post { if (registration === this) denied("Cast discovery unavailable ($code)") }
+            }
             override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
@@ -124,9 +125,14 @@ internal class CastHost(context: Context, private val engine: Runtime, private v
         val registered = runCatching {
             nsd.registerService(NsdServiceInfo().apply {
                 serviceName = record.instance
-                serviceType = "_googlecast._tcp."
-                setPort(record.port)
-                record.attributes.forEach { setAttribute(it.key, it.value) }
+                // Android's comma syntax adds a subtype PTR pointing at this
+                // same service instance, rather than a second Cast route.
+                serviceType = "_googlecast._tcp,_2DB7CC49"
+                setPort(record.port.toInt())
+                for (index in 0L until record.attributeCount()) {
+                    val attr = record.attribute(index)
+                    setAttribute(attr.key, attr.value)
+                }
             }, NsdManager.PROTOCOL_DNS_SD, listener)
         }.isSuccess
         if (!registered) withdraw()

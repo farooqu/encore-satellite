@@ -71,8 +71,12 @@ Encore assistant. No Kiosk Satellite application code or assets are included.
   [Cast Audio Receiver Lab](https://github.com/Allcrafter1/cast-audio-receiver-lab)
   documented and observed at `e56aa32df13168657a70ba42d97fd5821d8533cc`: its authentication
   bundle format, recorded device-authentication responses and audio-speaker
-  advertisement. No lab or Vibecast source is included, and no authentication material
-  is bundled; a device imports the lab's separately published bundle at runtime.
+  advertisement. No authentication material is bundled; a device imports the lab's
+  separately published bundle at runtime.
+- Encore's YouTube Music Cast application adapts the Music Lounge and direct player
+  protocol from [Vibecast](https://github.com/Allcrafter1/vibecast) at
+  `475562194a9e06fcb1192238c2d6591c6b309e55`. The upstream MIT notice is retained in
+  `licenses/Vibecast-MIT.txt`.
 - `github.com/godbus/dbus/v5` supplies D-Bus transport under its BSD-2-Clause
   license in the pinned module source. BlueZ and Linux are separate system
   components with their own licenses; no BlueZ C code or kernel binaries are

@@ -610,7 +610,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
             }
             HorizontalDivider()
             SettingsAction(if (details) "Hide connection details" else "Connection details",
-                if (details) null else "Sendspin and pairing keys",
+                if (details) null else "Media player and pairing keys",
                 Modifier.semantics { stateDescription = if (details) "Expanded" else "Collapsed" }) { details = !details }
             if (details) {
                 var secret by remember { mutableStateOf("") }
@@ -637,14 +637,19 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                     confirmButton = { TextButton(onClick = { revoke = false; musicSecret = ""; onMusicRevoke() }) { Text("Revoke pairing") } },
                     dismissButton = { TextButton(onClick = { revoke = false }) { Text("Cancel") } })
                 Text("Media player", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                val status = if (state.music.enabled) "Sendspin · ${state.music.status}"
-                    else if (state.manualMusicServer == null) "Off · finds a Sendspin server on this network when enabled" else "Off"
+                val enabled = state.mediaPlayerEnabled || state.music.enabled
+                val status = when {
+                    state.music.isCast -> state.music.status
+                    state.music.enabled -> "Sendspin · ${state.music.status}"
+                    enabled -> "On · cast from YouTube Music"
+                    else -> "Off"
+                }
                 Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (state.musicProblem.isNotEmpty()) {
                     Text(state.musicProblem, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
                 }
                 state.manualMusicServer?.let { Text("Server: $it", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (state.music.enabled) SettingsAction("Turn off music", onClick = onMusicDisconnect)
+                if (enabled) SettingsAction("Turn off music", onClick = onMusicDisconnect)
                 else SettingsAction("Enable music") { onMusicEnable(state.manualMusicServer) }
                 SettingsAction(if (state.manualMusicServer == null) "Specify server" else "Edit server") {
                     serverDraft = state.manualMusicServer.orEmpty()

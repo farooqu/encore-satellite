@@ -22,6 +22,7 @@ const (
 	DeviceAuthNamespace = "urn:x-cast:com.google.cast.tp.deviceauth"
 	ReceiverNamespace   = "urn:x-cast:com.google.cast.receiver"
 	heartbeatNamespace  = "urn:x-cast:com.google.cast.tp.heartbeat"
+	discoveryNamespace  = "urn:x-cast:com.google.cast.receiver.discovery"
 )
 
 const maxMessage = 64 << 10
@@ -34,20 +35,40 @@ type Server struct {
 	listen  net.Listener
 	inner   net.Listener
 	mu      sync.Mutex
-	clients map[net.Conn]struct{}
+	clients map[*sender]struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
 	level   float64
 	muted   bool
+	youtube youtubeService
+	app     *youtubeSession
+	serial  int64
+}
+
+type sender struct {
+	net.Conn
+	out      chan *CastMessage
+	receiver map[string]bool
+	app      map[string]bool // value is whether the sender requested MDX status
 }
 
 // Listen serves bundle's device identity on port. It stops when Close is called
 // or ctx ends.
-func Listen(ctx context.Context, bundle *Bundle, port int) (*Server, error) {
+func Listen(ctx context.Context, bundle *Bundle, port int, deviceID, name string) (*Server, error) {
+	return listen(ctx, bundle, port, youtubeService{
+		http: youtubeHTTPClient, base: "https://music.youtube.com/api/lounge/",
+		api: "https://www.youtube.com/youtubei/v1/", deviceID: deviceID, name: name,
+	})
+}
+
+func listen(ctx context.Context, bundle *Bundle, port int, youtube youtubeService) (*Server, error) {
 	inner, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{bundle: bundle, clock: time.Now, inner: inner,
-		clients: map[net.Conn]struct{}{}, level: 1}
+		clients: map[*sender]struct{}{}, level: 1, ctx: ctx, cancel: cancel, youtube: youtube}
 	s.listen = tls.NewListener(inner, &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		// The recorded response signs the certificate served in the handshake, so
@@ -91,8 +112,10 @@ func (s *Server) Close() {
 	s.inner.Close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for conn := range s.clients {
-		conn.Close()
+	s.cancel()
+	s.stopApp()
+	for c := range s.clients {
+		c.Close()
 	}
 }
 
@@ -104,14 +127,30 @@ func (s *Server) now() time.Time {
 }
 
 func (s *Server) serve(conn net.Conn) {
+	c := &sender{Conn: conn, out: make(chan *CastMessage, 32), receiver: map[string]bool{}, app: map[string]bool{}}
 	s.mu.Lock()
-	s.clients[conn] = struct{}{}
+	if s.ctx.Err() != nil {
+		s.mu.Unlock()
+		conn.Close()
+		return
+	}
+	s.clients[c] = struct{}{}
 	s.mu.Unlock()
 	defer func() {
 		conn.Close()
 		s.mu.Lock()
-		delete(s.clients, conn)
+		delete(s.clients, c)
+		close(c.out)
 		s.mu.Unlock()
+	}()
+	go func() {
+		defer conn.Close()
+		for m := range c.out {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if write(conn, m) != nil {
+				return
+			}
+		}
 	}()
 	for {
 		// Senders keep an idle session alive with a heartbeat about every five
@@ -121,19 +160,25 @@ func (s *Server) serve(conn net.Conn) {
 		if err != nil {
 			return
 		}
-		for _, reply := range s.handle(message) {
-			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if err := write(conn, reply); err != nil {
-				return
+		s.mu.Lock()
+		if s.ctx.Err() == nil {
+			for _, m := range s.handle(c, message) {
+				c.send(m)
 			}
 		}
+		s.mu.Unlock()
 	}
 }
 
-// handle answers the parts of the channel every receiver serves locally.
-// No application is registered yet, so a sender can authenticate and learn the
-// receiver's state, but every application launch is refused.
-func (s *Server) handle(message *CastMessage) []*CastMessage {
+func (c *sender) send(m *CastMessage) {
+	select {
+	case c.out <- m:
+	default:
+		c.Close()
+	}
+}
+
+func (s *Server) handle(c *sender, message *CastMessage) []*CastMessage {
 	switch message.GetNamespace() {
 	case DeviceAuthNamespace:
 		var challenge DeviceAuthMessage
@@ -147,11 +192,23 @@ func (s *Server) handle(message *CastMessage) []*CastMessage {
 		response, _ := proto.Marshal(s.bundle.Response(identity, &challenge))
 		return []*CastMessage{reply(message, response, "")}
 	case ReceiverNamespace:
-		return s.receiver(message)
+		if message.GetDestinationId() == "receiver-0" {
+			return s.receiver(c, message)
+		}
 	case heartbeatNamespace:
 		if m, ok := payload(message); ok && m.Type == "PING" {
 			return []*CastMessage{reply(message, nil, `{"type":"PONG"}`)}
 		}
+	case discoveryNamespace:
+		if m, ok := payload(message); ok && m.Type == "GET_DEVICE_INFO" && message.GetDestinationId() == "receiver-0" {
+			return []*CastMessage{jsonReply(message, map[string]any{
+				"type": "DEVICE_INFO", "requestId": m.RequestID, "deviceId": compactID(s.youtube.deviceID),
+				"friendlyName": s.youtube.name, "deviceModel": speakerModel, "deviceCapabilities": speakerCapabilities,
+				"controlNotifications": 1, "deviceIconUrl": "", "receiverMetricsId": "", "wifiProximityId": "",
+			})}
+		}
+	default:
+		return s.applicationMessage(c, message)
 	}
 	return nil
 }
@@ -160,10 +217,16 @@ type receiverMessage struct {
 	Type      string          `json:"type"`
 	RequestID int64           `json:"requestId"`
 	AppID     json.RawMessage `json:"appId"`
-	Volume    *struct {
-		Level *float64 `json:"level"`
-		Muted *bool    `json:"muted"`
-	} `json:"volume"`
+	SessionID string          `json:"sessionId"`
+	MediaID   int64           `json:"mediaSessionId"`
+	Volume    *volumeChange   `json:"volume"`
+	Time      *float64        `json:"currentTime"`
+	Jump      int             `json:"jump"`
+}
+
+type volumeChange struct {
+	Level *float64 `json:"level"`
+	Muted *bool    `json:"muted"`
 }
 
 // payload reads the JSON request carried by a text message.
@@ -174,34 +237,16 @@ func payload(message *CastMessage) (receiverMessage, bool) {
 	return m, ok
 }
 
-// receiver answers the receiver namespace. Only volume is held here; it is
-// reported back and no application or output follows it yet.
-func (s *Server) receiver(message *CastMessage) []*CastMessage {
+func (s *Server) receiver(c *sender, message *CastMessage) []*CastMessage {
 	m, ok := payload(message)
 	if !ok {
 		return nil
 	}
-	if m.Type == "SET_VOLUME" && m.Volume != nil {
-		s.mu.Lock()
-		if m.Volume.Level != nil && *m.Volume.Level >= 0 && *m.Volume.Level <= 1 {
-			s.level = *m.Volume.Level
-		}
-		if m.Volume.Muted != nil {
-			s.muted = *m.Volume.Muted
-		}
-		s.mu.Unlock()
-	}
 	switch m.Type {
-	case "GET_STATUS", "SET_VOLUME":
-		s.mu.Lock()
-		level, muted := s.level, s.muted
-		s.mu.Unlock()
-		body, _ := json.Marshal(struct {
-			Type      string `json:"type"`
-			RequestID int64  `json:"requestId"`
-			Status    status `json:"status"`
-		}{"RECEIVER_STATUS", m.RequestID, status{Applications: []struct{}{}, Volume: volume{level, muted}}})
-		return []*CastMessage{reply(message, nil, string(body))}
+	case "GET_STATUS":
+		return []*CastMessage{s.receiverStatus(message, m.RequestID)}
+	case "SET_VOLUME":
+		s.setVolume(m.Volume)
 	case "GET_APP_AVAILABILITY":
 		var ids []string
 		if json.Unmarshal(m.AppID, &ids) != nil || len(ids) == 0 {
@@ -210,21 +255,36 @@ func (s *Server) receiver(message *CastMessage) []*CastMessage {
 		availability := map[string]string{}
 		for _, id := range ids {
 			availability[id] = "APP_UNAVAILABLE"
+			if id == youtubeMusicApp {
+				availability[id] = "APP_AVAILABLE"
+			}
 		}
-		body, _ := json.Marshal(map[string]any{"type": "GET_APP_AVAILABILITY",
-			"requestId": m.RequestID, "availability": availability})
-		return []*CastMessage{reply(message, nil, string(body))}
+		return []*CastMessage{jsonReply(message, map[string]any{"type": "GET_APP_AVAILABILITY",
+			"requestId": m.RequestID, "availability": availability})}
 	case "LAUNCH":
-		body, _ := json.Marshal(map[string]any{"type": "LAUNCH_ERROR", "requestId": m.RequestID,
-			"reason": "Application not available"})
-		return []*CastMessage{reply(message, nil, string(body))}
+		var id string
+		if json.Unmarshal(m.AppID, &id) != nil || id != youtubeMusicApp {
+			return []*CastMessage{jsonReply(message, map[string]any{"type": "LAUNCH_ERROR", "requestId": m.RequestID,
+				"reason": "Application not available"})}
+		}
+		if s.app == nil {
+			s.startYouTube()
+		}
+	case "STOP":
+		if s.app == nil || (m.SessionID != "" && m.SessionID != s.app.id) {
+			return []*CastMessage{jsonReply(message, map[string]any{"type": "INVALID_REQUEST", "requestId": m.RequestID, "reason": "INVALID_SESSION_ID"})}
+		}
+		s.stopApp()
+	default:
+		return nil
 	}
-	return nil
+	s.broadcastReceiver(c, message.GetSourceId())
+	return []*CastMessage{s.receiverStatus(message, m.RequestID)}
 }
 
-type status struct {
-	Applications []struct{} `json:"applications"`
-	Volume       volume     `json:"volume"`
+func jsonReply(message *CastMessage, body any) *CastMessage {
+	encoded, _ := json.Marshal(body)
+	return reply(message, nil, string(encoded))
 }
 
 type volume struct {

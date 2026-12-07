@@ -14,6 +14,8 @@ binary inventory.
   used to encode the Android dashboard sign-in QR code.
 - `Chromium-BSD.txt` preserves the BSD license of Chromium's published Cast V2
   channel schema (`backends/cast/cast_channel.proto`) and its generated code.
+- `Vibecast-MIT.txt` preserves the license of the Vibecast audio fork, whose
+  YouTube Music Lounge and player protocol is adapted in `backends/cast`.
 - `Android-Dependencies-NOTICE.txt` records 134 resolved Maven components and
   preserves supplied AAR/JAR notices, SLF4J's MIT text and Bouncy Castle 1.80's
   `org/bouncycastle/LICENSE.java` permission text. Some resolved components are

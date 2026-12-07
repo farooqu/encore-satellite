@@ -108,14 +108,15 @@ internal fun setupStep(stage: SetupStage, state: EncoreState, microphone: Boolea
                     Button(onClick = onVoiceContinue) { Text("Continue setup") }
                 }
                 SetupStep.MUSIC -> {
-                    SetupText("Use this tablet as a Music Assistant player with Sendspin. When Music Assistant is connected to Home Assistant and supports automatic pairing, there’s no token to enter.")
-                    SetupText(if (state.music.enabled) "Music is on. You can continue without waiting for it to connect."
+                    val enabled = state.mediaPlayerEnabled || state.music.enabled
+                    SetupText("Cast from YouTube Music to this tablet, or use it as a Music Assistant player with Sendspin. YouTube Music casting does not need Home Assistant.")
+                    SetupText(if (enabled) "Music is on. You can continue without waiting for it to connect."
                         else "Music is off. You can turn it on here or later in Settings.")
                     Button(onClick = onMusicContinue) { Text("Continue setup") }
-                    if (state.music.enabled) {
+                    if (enabled) {
                         TextButton(onClick = onMusicDisable) { Text("Turn off music") }
                     } else {
-                        TextButton(onClick = onMusicEnable, enabled = state.running && state.esphome == "paired") { Text("Enable music") }
+                        TextButton(onClick = onMusicEnable) { Text("Enable music") }
                     }
                     if (state.musicProblem.isNotEmpty()) {
                         SetupText(state.musicProblem, Modifier.semantics { liveRegion = LiveRegionMode.Polite })

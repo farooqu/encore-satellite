@@ -44,15 +44,20 @@ class EncoreService : Service() {
     private var espHomeAdvertisement: NsdManager.RegistrationListener? = null
     private var musicHost: MusicHost? = null
     private var music: MusicPlayer? = null
+    private var sendspinState = MusicState()
     private var musicRetry: Job? = null
     private val musicPrefs by lazy { getSharedPreferences("sendspin", MODE_PRIVATE) }
     private val castReceiver = CastReceiver()
+    private val castAudio by lazy { CastAudio(this) }
     private lateinit var castHost: CastHost
     private var castAuthorization: AuthorizedCastReceiver? = null
     private val musicDiscovery by lazy { MusicDiscovery(this, ::musicDiscovered) }
     private val musicRoute = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) stopMusic()
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (castAudio.ownsPlayback) runtime?.controlCastPlayback("pause")
+                stopMusic()
+            }
         }
     }
     private var light: LightSensorHost? = null
@@ -63,7 +68,7 @@ class EncoreService : Service() {
     private val focus by lazy {
         SatelliteAudioFocus(getSystemService(AudioManager::class.java)) { focused ->
             mutable.value = mutable.value.copy(audioInterrupted = !focused)
-            music?.interrupted(!focused)
+            music?.interrupted(!focused || castAudio.ownsPlayback)
             if (!focused) audio.clearVisualization()
             runtime?.setPlaybackInterrupted(!focused)
         }
@@ -128,13 +133,17 @@ class EncoreService : Service() {
                                             problem("Microphone unavailable. Check permission and privacy controls before unmuting.")
                                         }
                                     }
-                                    if (musicEnabled() && !mutable.value.music.enabled) startMusic()
+                                    if (musicEnabled() && !sendspinState.enabled) startMusic()
                                 }
                             }
                             val current = mutable.value
-                            focus.update(current.voiceActive || (current.music.playing && !current.music.stopped),
-                                resume = newVoiceActivity && current.voiceActive)
+                            val castPlayIntent = castAuthorization != null && current.mediaPlayerEnabled && castAudio.read(engine.castPlayback())
+                            val privacy = musicPrefs.getBoolean("privacy", false)
+                            if (privacy && castAudio.wantsPlayback) engine.controlCastPlayback("pause")
+                            updateMusicFocus(resume = newVoiceActivity || (!privacy && castPlayIntent))
+                            castAudio.output(focus.focused && !privacy, current.voiceActive, engine::reportCastPlayback)
                             music?.duck(current.voiceActive)
+                            publishMusic()
                         }.onFailure {
                             engine.setMonitorVisible(mutable.value.monitorId, false)
                             audio.clearVisualization()
@@ -222,7 +231,7 @@ class EncoreService : Service() {
             if (microphoneForeground && !EncoreState.parse(engine.snapshot(audio.captureReady), mutable.value).muted) startMicrophone()
             if (unmute) musicPrefs.edit().remove("privacy").apply()
             if (intent?.action == "music") enableMusic(intent.getStringExtra("manual_server"))
-            else if (!mutable.value.music.enabled && musicEnabled()) startMusic()
+            else if (!sendspinState.enabled && musicEnabled()) startMusic()
             if (bluetoothStart) setBluetoothEnabled(true)
         } catch (error: Exception) {
             if (bluetoothStart) {
@@ -325,9 +334,15 @@ class EncoreService : Service() {
     }
 
     private fun updateCastReceiver(enabled: Boolean = mutable.value.running && musicEnabled()) {
+        mutable.value = mutable.value.copy(mediaPlayerEnabled = enabled)
         if (::castHost.isInitialized) castHost.update(enabled)
         runCatching { castReceiver.update(enabled, castAuthorization) }.onFailure {
             android.util.Log.w("EncoreCast", "Could not update Cast receiver")
+        }
+        if (!enabled || castAuthorization == null) {
+            castAudio.close()
+            updateMusicFocus()
+            publishMusic()
         }
     }
 
@@ -339,10 +354,6 @@ class EncoreService : Service() {
             .also { musicHost = it }
     }
     private fun enableMusic(server: String?) {
-        if (mutable.value.esphome != "paired") {
-            musicProblem("Pair with Home Assistant before connecting Sendspin")
-            return
-        }
         val endpoint = server?.let(MusicEndpoint::manual)
         if (server != null && endpoint == null) {
             musicProblem("Enter a Sendspin host and port, without a scheme or credentials")
@@ -354,6 +365,9 @@ class EncoreService : Service() {
             runtime?.setSendspinEnabled(true)
             updateCastReceiver()
             startMusic()
+            if (endpoint != null && mutable.value.esphome != "paired") {
+                musicProblem("Sendspin will connect after ESPHome pairing; YouTube Music casting does not need pairing")
+            }
         }.onFailure { musicProblem("Could not save Sendspin setting") }
     }
     private fun startMusic() {
@@ -367,11 +381,11 @@ class EncoreService : Service() {
         when {
             endpoint != null -> connectMusic(endpoint)
             server != null -> {
-                mutable.value = mutable.value.copy(music = MusicState(enabled = true, awaitingServer = true, status = "Invalid saved server"))
+                publishMusic(MusicState(enabled = true, awaitingServer = true, status = "Invalid saved server"))
                 musicProblem("Edit the saved Sendspin server or use auto-discovery")
             }
             else -> {
-                mutable.value = mutable.value.copy(music = MusicState(enabled = true, awaitingServer = true, status = "Looking for a server…"))
+                publishMusic(MusicState(enabled = true, awaitingServer = true, status = "Looking for a server…"))
                 musicDiscovery.start()
             }
         }
@@ -386,7 +400,7 @@ class EncoreService : Service() {
     }
     private fun musicDiscovered(endpoint: MusicEndpoint?, message: String) {
         if (endpoint == null) {
-            mutable.value = mutable.value.copy(music = MusicState(enabled = true, awaitingServer = true, status = "Waiting for a server"))
+            publishMusic(MusicState(enabled = true, awaitingServer = true, status = "Waiting for a server"))
             musicProblem(message)
             retryMusic()
             return
@@ -397,12 +411,11 @@ class EncoreService : Service() {
         runCatching {
             val pairingHost = host()
             MusicPlayer(pairingHost, ::retryMusic) { next ->
-                mutable.value = mutable.value.copy(music = next)
-                focus.update(mutable.value.voiceActive || (next.playing && !next.stopped))
-                music?.interrupted(!focus.focused)
+                publishMusic(next)
+                updateMusicFocus()
             }.also {
                 music = it
-                it.interrupted(!focus.focused)
+                it.interrupted(!focus.focused || castAudio.ownsPlayback)
                 it.stopped(musicPrefs.getBoolean("stopped", false) || musicPrefs.getBoolean("privacy", false))
                 it.duck(mutable.value.voiceActive)
                 runtime?.setSendspinPairing(pairingHost.pairingClientId, pairingHost.pairingToken())
@@ -410,10 +423,24 @@ class EncoreService : Service() {
             }
         }.onFailure {
             closeMusic()
-            mutable.value = mutable.value.copy(music = MusicState(enabled = true, status = "Could not start Sendspin"))
+            publishMusic(MusicState(enabled = true, status = "Could not start Sendspin"))
             musicProblem("Sendspin unavailable; check secure storage")
         }
     }
+
+    private fun publishMusic(next: MusicState = sendspinState) {
+        sendspinState = next
+        val presentation = castAudio.presentation() ?: next
+        if (mutable.value.music != presentation) mutable.value = mutable.value.copy(music = presentation)
+    }
+
+    private fun updateMusicFocus(resume: Boolean = false) {
+        val wantsMusic = if (castAudio.ownsPlayback) castAudio.wantsPlayback && !musicPrefs.getBoolean("privacy", false)
+            else sendspinState.playing && !sendspinState.stopped
+        focus.update(mutable.value.voiceActive || wantsMusic, resume)
+        music?.interrupted(!focus.focused || castAudio.ownsPlayback)
+    }
+
     private fun closeMusic() {
         runtime?.setSendspinPairing("", "")
         musicRetry?.cancel()
@@ -421,8 +448,8 @@ class EncoreService : Service() {
         musicDiscovery.stop()
         music?.close()
         music = null
-        mutable.value = mutable.value.copy(music = MusicState())
-        focus.update(mutable.value.voiceActive)
+        publishMusic(MusicState())
+        updateMusicFocus()
     }
     fun disconnectMusic() {
         updateCastReceiver(false)
@@ -448,6 +475,15 @@ class EncoreService : Service() {
         if (music != null) musicPrefs.edit().putBoolean("stopped", true).apply()
     }
     fun musicCommand(command: String) {
+        if (castAudio.ownsPlayback) {
+            if ((command == "play" || command == "resume") && musicPrefs.getBoolean("privacy", false)) {
+                musicProblem("Turn off microphone privacy before playing music")
+                return
+            }
+            if (command == "resume") updateMusicFocus(resume = true)
+            runtime?.controlCastPlayback(if (command == "resume") "play" else command)
+            return
+        }
         val player = music ?: return
         when (command) {
             Mobile.SendspinStop -> { stopMusic(); player.command(command) }

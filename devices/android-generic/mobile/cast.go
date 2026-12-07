@@ -3,6 +3,7 @@ package mobile
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,13 +16,24 @@ import (
 type CastAdvertisement struct {
 	Instance   string
 	Port       int
-	Attributes []CastTXT
+	attributes []CastTXT
 	// Expires is when the advertised certificate identity ends, in Unix seconds.
 	Expires int64
 }
 
 // CastTXT is one advertised key and value.
 type CastTXT struct{ Key, Value string }
+
+// AttributeCount and Attribute expose the records to gomobile, which cannot
+// bind slices of structs.
+func (a *CastAdvertisement) AttributeCount() int { return len(a.attributes) }
+
+func (a *CastAdvertisement) Attribute(index int) *CastTXT {
+	if index < 0 || index >= len(a.attributes) {
+		return nil
+	}
+	return &a.attributes[index]
+}
 
 // castReceiverPort is the port the receiver binds; tests choose a free one.
 var castReceiverPort = cast.Port
@@ -70,7 +82,7 @@ func (r *Runtime) StartCastReceiver(path string) error {
 	if r.cast != nil {
 		return errors.New("Cast receiver is already running")
 	}
-	server, err := cast.Listen(r.running, bundle, castReceiverPort)
+	server, err := cast.Listen(r.running, bundle, castReceiverPort, castID(r.mac), r.ESPHomeFriendlyName())
 	if err != nil {
 		return err
 	}
@@ -89,6 +101,34 @@ func (r *Runtime) StopCastReceiver() {
 	}
 }
 
+// CastPlayback returns the latest local decoder intent, not the sender's private session data.
+func (r *Runtime) CastPlayback() string {
+	s := r.castServer()
+	if s == nil {
+		return "{}"
+	}
+	b, _ := json.Marshal(s.Playback())
+	return string(b)
+}
+
+func (r *Runtime) ReportCastPlayback(generation, seek int64, state string, positionMS int64) {
+	if s := r.castServer(); s != nil {
+		s.ReportPlayback(generation, seek, state, positionMS)
+	}
+}
+
+func (r *Runtime) ControlCastPlayback(command string) {
+	if s := r.castServer(); s != nil {
+		s.ControlPlayback(command)
+	}
+}
+
+func (r *Runtime) castServer() *cast.Server {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cast
+}
+
 // CastReceiverAdvertisement describes the running receiver to senders by name.
 // It fails when the bundle has no identity for the current time.
 func (r *Runtime) CastReceiverAdvertisement(name string) (*CastAdvertisement, error) {
@@ -105,7 +145,7 @@ func (r *Runtime) CastReceiverAdvertisement(name string) (*CastAdvertisement, er
 	id := castID(mac)
 	record := cast.Advertise(name, id, server.Port(), identity.Digest())
 	return &CastAdvertisement{Instance: record.Instance, Port: record.Port,
-		Attributes: castTXT(record.TXT), Expires: identity.End().Unix()}, nil
+		attributes: castTXT(record.TXT), Expires: identity.End().Unix()}, nil
 }
 
 func castTXT(records []cast.TXTRecord) []CastTXT {

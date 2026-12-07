@@ -14,6 +14,7 @@ data class MusicState(
     val awaitingServer: Boolean = false,
     val groupPlayback: String = "",
     val artwork: Bitmap? = null,
+    val isCast: Boolean = false,
 )
 
 data class TimerCountdown(val seconds: Long, val name: String = "") {
@@ -50,6 +51,7 @@ data class EncoreState(
     val waveform: List<Float> = emptyList(),
     val playbackLevel: Float? = null,
     val music: MusicState = MusicState(),
+    val mediaPlayerEnabled: Boolean = false,
     val manualMusicServer: String? = null,
     val musicProblem: String = "",
     val voiceKnown: Boolean = false,
