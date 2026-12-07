@@ -46,6 +46,8 @@ class EncoreService : Service() {
     private var music: MusicPlayer? = null
     private var musicRetry: Job? = null
     private val musicPrefs by lazy { getSharedPreferences("sendspin", MODE_PRIVATE) }
+    private val castReceiver = CastReceiver()
+    private var castAuthorization: AuthorizedCastReceiver? = null
     private val musicDiscovery by lazy { MusicDiscovery(this, ::musicDiscovered) }
     private val musicRoute = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -211,6 +213,7 @@ class EncoreService : Service() {
                 val esphome = EncoreState.parse(engine.snapshot(false), mutable.value).esphome
                 mutable.value = mutable.value.copy(esphome = esphome)
                 updateAdvertisements(engine, esphome)
+                updateCastReceiver()
             }
             val unmute = enableMicrophone && intent?.getBooleanExtra("unmute", false) == true
             if (unmute) engine.setMuted(false)
@@ -312,6 +315,19 @@ class EncoreService : Service() {
     // A first-run default does not bypass microphone setup to start the service.
     // Once the paired player has started, it can reopen without the microphone.
     internal fun startForSavedMusic() = musicPrefs.getBoolean("enabled", false)
+
+    // Called on the main thread by the approved runtime after verification or on loss of authorization.
+    internal fun setCastAuthorization(authorization: AuthorizedCastReceiver?) {
+        castAuthorization = authorization
+        updateCastReceiver()
+    }
+
+    private fun updateCastReceiver(enabled: Boolean = mutable.value.running && musicEnabled()) {
+        runCatching { castReceiver.update(enabled, castAuthorization) }.onFailure {
+            android.util.Log.w("EncoreCast", "Could not update Cast receiver")
+        }
+    }
+
     fun musicToken(): String = runCatching { host().pairingToken() }
         .getOrElse { musicProblem("Sendspin secure storage unavailable"); "" }
     private fun host(): MusicHost = musicHost ?: checkNotNull(runtime).deviceIdentity().let { identity ->
@@ -333,6 +349,7 @@ class EncoreService : Service() {
             check(musicPrefs.edit().remove("address").putString("manual_server", endpoint?.setting).putBoolean("enabled", true).commit())
             mutable.value = mutable.value.copy(manualMusicServer = endpoint?.setting)
             runtime?.setSendspinEnabled(true)
+            updateCastReceiver()
             startMusic()
         }.onFailure { musicProblem("Could not save Sendspin setting") }
     }
@@ -405,6 +422,7 @@ class EncoreService : Service() {
         focus.update(mutable.value.voiceActive)
     }
     fun disconnectMusic() {
+        updateCastReceiver(false)
         closeMusic()
         if (musicPrefs.edit().putBoolean("enabled", false).commit()) {
             runtime?.setSendspinEnabled(false)
@@ -412,6 +430,7 @@ class EncoreService : Service() {
         } else musicProblem("Could not save Sendspin setting")
     }
     fun revokeMusic() {
+        updateCastReceiver(false)
         closeMusic()
         runCatching {
             check(musicPrefs.edit().putBoolean("enabled", false).commit())
@@ -491,6 +510,7 @@ class EncoreService : Service() {
         inhibitPresentation("muted", true)
         if (!awaitingUpdateMicrophone) runtime?.let { runCatching { it.setMuted(true) } }
         stopMicrophone()
+        updateCastReceiver(false)
         closeMusic()
         bluetooth.running(false)
         runtime?.close()

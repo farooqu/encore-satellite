@@ -26,6 +26,26 @@ configuration stops the player when turned off. Turning it back on reconnects
 using existing trust or lets Music Assistant pair automatically if needed.
 There is no separate pairing button.
 
+On the tablet, this setting is labeled **Media player**; the ESPHome name stays
+unchanged to preserve the Home Assistant entity. The player supports Sendspin only.
+
+Android's Cast lifecycle is gated on both **Media player** being enabled and
+an authorized receiver being supplied to `EncoreService`. The app currently
+ships no Cast runtime, so it does not listen for Cast sessions or advertise a
+Cast target. **TODO (Android Google Cast):** Connect the Google-approved
+runtime and its provisioning flow. The runtime must supply an
+`AuthorizedCastReceiver` only after verifying device authorization and report
+authorization loss so Encore can close the receiver.
+
+Keep Cast independent of Sendspin's ESPHome pairing gate when connecting its
+playback and setup UI. Route playback state and transport
+controls from the active input through Encore's Android player controls and
+audio focus. Turning **Media player** off must stop playback and take both
+inputs offline. On a physical Android tablet, verify discovery, audible
+playback, pause, skip, and switch-off from the stock Android YouTube Music
+app, with neither Home Assistant nor Music Assistant running. Linux is out of
+scope for this integration.
+
 ## Automatic pairing through Home Assistant
 
 Use Home Assistant **2026.11 or newer** and Music Assistant **2.10.9 or newer**
