@@ -1,100 +1,106 @@
 # How Encore works with Voice Incubator
 
-Encore uses the native Incubator protocol for voice. Devices with ESPHome
-controls use a separate encrypted connection for those controls. The voice
-connection has no encryption or authentication. Keep it on a trusted LAN and
-don't forward its port.
+Say your wake word to start a request. Encore listens for the word on your
+device. Voice Incubator checks the wake and chooses which device should answer.
+Voice Incubator handles the conversation. Encore plays the reply, and Home
+Assistant runs the action you ask for. Manage commands in Voice Incubator and
+automations in Home Assistant.
+
+Keep Encore and Voice Incubator on a trusted local network. They don't encrypt
+voice traffic or verify who connects. Don't forward the voice port. Home
+Assistant uses a separate encrypted ESPHome connection for device controls.
+
+## Controls and features by device
+
+| Feature | [Android display](../devices/android-generic/README.md) | [Echo Dot (2nd gen)](../devices/biscuit/INSTALL.md) |
+| --- | --- | --- |
+| Voice | Use a wake word and read the conversation on screen. | Use a wake word. The light ring shows voice activity. |
+| Mic privacy | Mute the mic in Encore. | Use the physical mute button. |
+| Listening tools | Incubator can request monitoring, training, or intercom while Encore is visible and can show the recording indicator. | Incubator can request monitoring, training, or intercom while Encore can show the recording indicator on the ring. |
+| Sendspin player | Optional. Set up [Music Assistant](sendspin-targets.md). | Optional on current ARM64 releases. Use the same [Music Assistant setup](sendspin-targets.md). |
+| Bluetooth proxy | Optional. Scans while Encore is visible. It doesn't connect to Bluetooth devices. | Optional. Supports scanning and connections on supported hardware. |
+| Light readings | **Illuminance** appears in Home Assistant if Android exposes a light sensor. | No light sensor. |
+| Home screen and dashboards | [Make Encore the Android Home app](../devices/android-generic/README.md#optional-use-encore-as-your-home-screen) or [choose Home Assistant dashboards](../devices/android-generic/README.md#optional-show-a-home-assistant-dashboard). | No screen. |
+
+Intercom needs a compatible Voice Incubator app.
 
 ## Protocol compatibility
 
-**Biscuit advertises native wire protocol 3; Android advertises protocol 2.**
-[The Incubator backend](../backends/incubator/server.go) advertises 48 kHz
-playback only with a host that can play it. Capture remains 16 kHz mono PCM16.
-Android's playback and echo-cancellation reference remain at 16 kHz. The
-[native lab](../lab/incubator/README.md) pins app 0.3.2 (`38b573b`); it is the
-end-to-end protocol-2 baseline, not the latest upstream app reviewed.
+**Encore supports Voice Incubator protocol 3** on Echo Dot and compatible
+Android displays. Use Voice Incubator 0.3.5 or newer for 48 kHz replies. Encore
+uses 16 kHz with older versions or when Android can't open a 48 kHz voice track.
+The microphone still records at 16 kHz. No setting is required. We test the
+older protocol with Incubator 0.3.2 (`38b573b`) in the
+[native lab](../lab/incubator/README.md).
 
 **Upstream reviewed on 2026-12-02:** [Voice PE firmware `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/tree/ecfad0eea7d46bb56a7b649148a8bf777313be49)
 and [Incubator app `ce1b6ea`](https://github.com/OHF-Voice/voice-incubator/tree/ce1b6ead99c2a7371a55eb5e17d78081304da517).
 
 - [Protocol 3](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/PROTOCOL.md#config), first shipped in [app 0.3.5](https://github.com/OHF-Voice/voice-incubator/releases/tag/v0.3.5),
-  adds `HELLO.output_sample_rates` and `CONFIG` (`0x15`) for optional 48 kHz
-  `AUDIO_OUT`. Capture is unchanged. The app
-  [only sends `CONFIG` if 48 kHz is offered](https://github.com/OHF-Voice/voice-incubator/blob/ce1b6ead99c2a7371a55eb5e17d78081304da517/voice_incubator/server.py#L2086-L2095).
-  As on Voice PE, each connection starts at 16 kHz and stays there unless
-  configured. Encore only considers the first `CONFIG`, before playback; a late
-  rate change must not reinterpret audio queued under the previous format.
-  Biscuit bypasses its interpolator for 48 kHz Incubator audio and retains it
-  for older apps and local 16 kHz announcements. Wire tests cover negotiation,
-  invalid and late `CONFIG`, reconnect fallback and intercom; the clocked mixer
-  test checks that native-rate samples reach the output unchanged.
+  lets Encore offer playback rates in `HELLO.output_sample_rates`. The app
+  [sends `CONFIG` (`0x15`) only if Encore offers 48 kHz](https://github.com/OHF-Voice/voice-incubator/blob/ce1b6ead99c2a7371a55eb5e17d78081304da517/voice_incubator/server.py#L2086-L2095).
+  Each connection starts at 16 kHz. Encore considers the first `CONFIG` before
+  playback so a later message can't change how it plays audio already in the
+  queue. The Dot plays 48 kHz audio without resampling and still resamples
+  16 kHz audio from older apps and local announcements. Tests cover rate
+  selection, bad or late `CONFIG`, reconnects, intercom, and mixer output.
+- Android checks whether it can open a 48 kHz voice track without playing or
+  recording audio. Like [Voice PE](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L531-L543),
+  it keeps `protocol=2` in device discovery. TCP `HELLO` advertises protocol 3
+  and both playback rates only if the check succeeds.
 - The later [Voice PE wake-word optimization](https://github.com/OHF-Voice/firmware-voice-incubator/commit/ecfad0eea7d46bb56a7b649148a8bf777313be49)
-  uses ESP32-S3 kernels unavailable on Encore targets. Encore instead
-  uses independent accumulators in the portable Go dense loop without changing
-  model output; `TestPooledFirmwareReference` checks bit-exact parity.
+  uses ESP32-S3 instructions. Encore uses a portable Go loop with independent
+  accumulators. `TestPooledFirmwareReference` checks that the outputs match.
   The [app's weight alignment change](https://github.com/OHF-Voice/voice-incubator/commit/09c771205979ae2a84ce625b03d88d12ef6d9bc5)
   keeps the existing MixedNet `MNB1` format and needs no Encore decoder change.
-
-The newer app and 48 kHz playback are not yet qualified end to end on hardware.
-On a physical Biscuit, try a reply, timer and intercom with a protocol-3 app,
-then reconnect with an older app and repeat at 16 kHz. Check playback duration,
-Stop and mute at both rates. For the next upstream review, compare the upstream
-`PROTOCOL.md`, firmware handlers and app handshake against these revisions, and
-keep the reviewed revisions separate from the lab pin.
 
 ## A turn from wake to reply
 
 1. Incubator sends compatible microWakeWord models in MixedNet format. Encore
-   runs them on the device without sending idle mic audio to Incubator. Live
-   Monitor streams audio on request.
-2. On a wake, Encore sends detection scores and a short audio lead-in. Incubator
-   verifies the wake and picks the answering satellite. If it rejects the wake
-   or picks another room, Encore goes back to waiting and keeps the connection.
-   You can skip the wake word with Talk, the phone's assistant shortcut, or
-   the Dot's Action button.
-3. Incubator handles recognition and the conversation. Home Assistant runs the
-   requested action. Encore plays Incubator's reply and shows the text on devices
-   with a display. Incubator can also send timer alerts and announcements between calls.
-4. A normal hangup returns Encore to idle. If Incubator asks a follow-up, Encore
-   opens the mic for your answer without a wake word or audio lead-in. If
-   Incubator supplied a Stop model, you can say “Stop” to cut off a reply or
-   announcement or dismiss a ringing alert. Encore recognizes Stop on the device.
+   runs them on the device. It doesn't send audio while waiting for a wake word.
+   Live Monitor can stream mic audio when you request it.
+2. When Encore hears the wake word, it sends a score and a short clip of what
+   it heard. If Incubator rejects the wake or picks another room, Encore goes
+   back to waiting without disconnecting.
+3. Encore plays Incubator's reply and shows the text on devices with a screen.
+   You can get timer alerts and announcements between requests.
+4. If Incubator asks a follow-up, answer without saying the wake word again.
+   Encore opens the mic without sending audio from before the follow-up. If
+   Incubator sends a Stop model, say “Stop” to end a reply or announcement or
+   dismiss a ringing alert. Encore recognizes Stop on the device.
 
-Mic mute does not dismiss or silence a ringing alert on a connected satellite.
-Use the Dot's Action button or **Stop alert** on Generic Android while muted;
-the mic stays off. Android Assistant's **Turn off mic** stops its satellite runtime,
-so it cannot receive alerts while the mic is off.
+## Timers and mic mute
 
-Generic Android shows the next countdown in a chip, including in the full-screen
-voice overlay. Tap the chip on the dashboard to open the timer sheet; the sheet
-opens on its own when an alert rings.
-The [native timer projection](https://github.com/OHF-Voice/voice-incubator/blob/38b573b13a92f0654b24611a3a6355c8e8c4d5c3/voice_incubator/timers.py#L358-L393)
-also drives [Voice PE's LEDs](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/devices/voice-pe.yaml#L1168-L1184).
-It supplies up to six anonymous running countdowns, not names, IDs, paused timers,
-or upcoming alarms. Only `timer_ringing` opens the alert; locally reaching zero
-does not. The ring uses the supplied label and count when available. **Stop alert**
-dismisses the current ring without acting on the other countdowns. Verify by
-starting several timers, letting one ring while muted, then dismissing it here
-or on another satellite and checking the remaining countdowns.
+On an Android display, tap the countdown on the dashboard to see your timers.
+The list opens when an alert rings. Use **Stop alert** on the display or the
+Dot's **Action** button to dismiss the ring without turning the mic on. Muting
+the mic doesn't silence a ring.
 
-Alert dismissal is best effort. Android's **Stop alert** and the muted Biscuit
-Action button are tied to the ring Encore last observed, so they ignore a press
-for a ring Encore already knows has ended or been replaced. But the native
+### Timer protocol details
+
+Incubator [sends up to six running countdowns](https://github.com/OHF-Voice/voice-incubator/blob/38b573b13a92f0654b24611a3a6355c8e8c4d5c3/voice_incubator/timers.py#L358-L393)
+with no IDs or names in the base protocol. The same data drives
+[Voice PE's LEDs](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/devices/voice-pe.yaml#L1168-L1184).
+It doesn't include paused timers or upcoming alarms. Encore waits for
+`timer_ringing` before showing an alert. It uses the label and count if supplied.
+
+Encore ignores Stop for a ring it knows has ended or changed. The
 [`stop_timer` event](https://github.com/OHF-Voice/voice-incubator/blob/38b573b13a92f0654b24611a3a6355c8e8c4d5c3/voice_incubator/server.py#L2049-L2053)
-carries no ring occurrence token. If a replacement starts before Incubator
-receives Stop, the app dismisses whichever ring group is current there. It can
-also [stop other satellites ringing any of the same timers](https://github.com/OHF-Voice/voice-incubator/blob/38b573b13a92f0654b24611a3a6355c8e8c4d5c3/voice_incubator/server.py#L4474-L4486),
-without cancelling unrelated running countdowns. Full protection would require
-Incubator to issue an opaque token for each ring occurrence and check the token
-echoed by Stop. A running-timer ID alone cannot identify a ring group occurrence.
+doesn't identify which ring the user saw. If a new ring starts before Stop
+reaches Incubator, Incubator may dismiss the new one. It can
+[dismiss the same timers in other rooms](https://github.com/OHF-Voice/voice-incubator/blob/38b573b13a92f0654b24611a3a6355c8e8c4d5c3/voice_incubator/server.py#L4474-L4486)
+without touching unrelated countdowns. To avoid the race, Incubator would need
+to send a separate ID for each ring and check that ID when it receives Stop.
 
-If Android loses or is denied audio focus, it silences playback locally without
-dismissing the ring. To check, interrupt focus while a timer rings in two rooms:
-the other room should keep playing, and **Stop alert** should remain available.
-While the mic is muted, Encore also drops untagged audio when a native announcement
-overlaps a ring, so it cannot play announcement audio as if it were an alert.
-The ring stays visible and dismissible. To check, trigger a timer while a native
-announcement is in flight and verify that only unambiguous ring audio plays.
+If Android loses audio focus or denies it, Encore silences the ring on that
+device without dismissing the alert. If an announcement overlaps a ring while
+the mic is muted, Encore drops audio it can't identify as the ring. **Stop alert**
+stays available in both cases.
+
+To check this on devices, start several timers and let one ring in two rooms.
+Test mute and dismissal, then check the remaining countdowns. Interrupt Android
+audio focus and confirm the other room keeps ringing. Trigger a timer during an
+announcement with the mic muted and check that only identifiable ring audio plays.
 
 ## Comparison with Voice PE
 
@@ -117,18 +123,3 @@ or physical controls.
 
 See the [foundation notes](foundation.md#single-backend-packages-and-common-controls)
 for the safety rationale, pinned companion-app paths, and regression checks.
-
-## Controls and features by device
-
-The table lists features in the development builds. Check each device guide for hardware test results.
-
-| | [Android Assistant](../devices/android-assistant/README.md) | [Generic Android](../devices/android-generic/README.md) | [Echo Dot (2nd gen)](../devices/biscuit/README.md) |
-| --- | --- | --- | --- |
-| Local start and feedback | Talk and the optional Android assistant shortcut on Android 12+ open the mic for a request. Background wake-word listening is a separate opt-in. | Talk and conversation overlay over the optional HA dashboard. Local mic mute. | Action button, volume buttons, hardware mute-state gate and light ring; the ring isn't a copy of Voice PE. |
-| Off-call audio | No Live Monitor, enrollment, wake teaching, or intercom. | Live Monitor, AEC monitoring for enrollment and wake teaching, and intercom transport with a visible, focused recording indicator. Android acoustics are not yet qualified on hardware. | Implements Live Monitor, the AEC route used for enrollment and wake teaching, and intercom transport with recording-ring gating. The full intercom experience needs compatible companion behavior and physical qualification. |
-| Other jobs | Personal voice only; no ESPHome controls, room dashboard, or music player. | ESPHome pairing and controls, optional Bluetooth proxy and compatible Sendspin playback, and an illuminance sensor if the device exposes one. | ESPHome controls and optional Bluetooth proxy. The AArch64 starter does not include the retired ARMv7 package's Sendspin companion. |
-
-The [native lab](../lab/incubator/README.md) exercises wake verification, room
-selection, recognition, Home Assistant actions, replies, timers, and follow-ups
-against Incubator and Home Assistant with virtual capture and playback. Use the
-device guides for physical audio, privacy, and install results.

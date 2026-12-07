@@ -522,9 +522,8 @@ idle, externally paused, disabled, unknown or disconnected music falls back to
 the existing voice action. Use Music Assistant to resume an externally paused
 group.
 
-Automatic room targeting, “play here” intents, wake-over-music and music AEC are
-not implemented. Physical presentation latency, acoustic quality, power, CPU/RAM,
-underruns, Wi-Fi/BLE coexistence and timer recovery remain Dot tests.
+Voice Incubator chooses the player for [spoken music requests](../../docs/sendspin-targets.md#play-music-by-voice).
+The Dot doesn't cancel the echo from music.
 
 ## Build, fresh install and updates
 

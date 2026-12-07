@@ -216,9 +216,11 @@ package revision cannot authorize an older/equal core through ordinary OTA.
   a DEFAULT launcher category
   ([app requirements](https://developers.meta.com/vr/documentation/android-apps/portal-create-app/)).
   This generic package targets 35: do not claim Portal compatibility from minSdk
-  alone. Verify OS/ABI, installer/settings availability, launcher, foreground
-  service, WebView and microphones on the exact unit. If Android refuses the
-  local install, see [Meta Portal USB recovery](#meta-portal-usb-recovery).
+  alone. Use ADB for the first install. The maintainer tested starting an update
+  from Home Assistant's ESPHome **Firmware update** entity and applying it from
+  **Review downloaded update** on the Portal. This is local approval, not an
+  unattended install. See the [Portal update steps](../devices/android-generic/README.md#update-a-meta-portal)
+  or [USB recovery](#meta-portal-usb-recovery) if Android refuses an update.
 - ADB installation is a privileged host action; it does not grant the installed
   app that privilege. Normal APK signing and `REQUEST_INSTALL_PACKAGES` do not
   grant `INSTALL_PACKAGES` or device-owner status.
@@ -228,7 +230,7 @@ package revision cannot authorize an older/equal core through ordinary OTA.
 
 ### Meta Portal USB recovery
 
-On the tested unmanaged Portal (Android 10/API 29), three signed dev.52 → dev.54
+In an earlier test on an unmanaged Portal (Android 10/API 29), three signed dev.52 → dev.54
 attempts passed Encore verification and Android confirmation before
 `FacebookAppVerifier` logged `App certificate rejected` and Android ended the
 sessions with `INSTALL_FAILED_VERIFICATION_FAILURE` (`-22`). Package history
@@ -246,9 +248,9 @@ the detailed package-manager code is sent in a hidden extra, not a public API
 contract. A caller-owned `PackageInstaller` session still goes through Android
 verification; AOSP maps verifier failure to `STATUS_FAILURE_ABORTED`, which is
 not verifier-specific. Its optional status message can provide a diagnostic,
-but it is not a structured verifier result. No supported in-app install path
-that honors Meta's policy is known to succeed on this firmware. Don't disable
-the verifier, change signers, or uninstall Encore to work around it.
+but it is not a structured verifier result. If Android blocks local approval,
+don't disable the verifier, change signers, or uninstall Encore. Use USB to
+replace the app in place.
 
 1. On a trusted computer, get `encore-android.apk` from the intended [official
    Encore release](https://github.com/farooqu/encore-satellite/releases). Verify

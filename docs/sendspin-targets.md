@@ -1,123 +1,98 @@
 # Sendspin music on Encore
 
-Encore's Android and Biscuit ARM64 packages include a Sendspin player for Music
-Assistant, on by default for fresh installs. Voice still uses Incubator, and
-Bluetooth proxying is unchanged.
-Use Music Assistant and its Home Assistant integration for queues, providers and
-groups. Encore does not expose a duplicate ESPHome music player or implement
-"play music here" room targeting.
-
-| Target | Setup | Output |
-| --- | --- | --- |
-| [Android](../devices/android-generic/README.md#set-up-the-app) | Leave music on during tablet setup, or change it later in ESPHome or Satellite settings. | Pinned SendspinDroid player and separate synchronized AudioTrack. |
-| [Biscuit](../devices/biscuit/README.md#sendspin-music) | Leave **Sendspin music** on in the device's ESPHome controls. | Static AArch64 Sendspin companion, versioned Unix socket, and shared ALSA mixer with separate voice and music queues. |
-
-Both require a server that supports the encrypted Sendspin protocol and pairing.
-Once enabled, each player automatically browses for a single compatible server
-via local mDNS. If there are zero or multiple compatible advertisements, it
-waits and retries rather than guessing. Android can override discovery in its
-local Satellite settings by specifying a server address. Biscuit is discovery-only,
-and ESPHome does not expose a Sendspin address setting.
-Discovery identifies endpoints, not trusted servers. Neither player enables
-plaintext or guest playback. Turning music off does not remove trust; use the
-target's explicit revoke operation to remove trust and rotate the pairing token.
-On either device, **Sendspin music** in the Home Assistant ESPHome device's
-configuration stops the player when turned off. Turning it back on reconnects
-using existing trust or lets Music Assistant pair automatically if needed.
-There is no separate pairing button.
+Use Music Assistant to play music on an [Android display](../devices/android-generic/README.md)
+or [Echo Dot (2nd gen) running Encore ARM64](../devices/biscuit/INSTALL.md).
+Fresh installs start with **Sendspin music** on. Choose the player and manage
+queues or groups in Music Assistant. Encore doesn't add a separate ESPHome
+music player.
 
 ## Automatic pairing through Home Assistant
 
-Use Home Assistant **2026.11 or newer** and Music Assistant **2.10.9 or newer**
-with its **Home Assistant** and **Sendspin** providers enabled. Add Encore to
-Home Assistant as an ESPHome device first. The Music Assistant Home Assistant
-provider must be connected to that same Home Assistant with admin access.
-Leave music enabled on Encore. No Music Assistant **Start setup**, USB console,
-or token entry is needed. The player may take a moment to appear while Home
-Assistant refreshes the device's capabilities.
+You need Home Assistant **2026.11 or newer** and Music Assistant **2.10.9 or newer**.
 
-Encore uses the [ESPHome 2026.11 native API](https://github.com/esphome/esphome/blob/1feda1bcaa861a5f2e933f2c65d599e44f4b132b/esphome/components/api/api_connection.cpp):
-it reports the Sendspin client ID and answers token requests only over the
-ESPHome connection authenticated with the device's provisioned Noise key.
-Music Assistant requests the token from Home Assistant when that client appears
-unpaired, then establishes separate Sendspin trust. Discovery never carries the
-token. Encore withholds it when music is off; the token itself is reusable until
-revoked, not a disposable PIN. Avoid verbose protocol logging during pairing.
-Manual token entry remains a fallback for older or standalone servers that
-support encrypted Sendspin but not the Home Assistant handoff.
+1. Add Encore as an ESPHome device in Home Assistant.
+2. Enable the **Home Assistant** and **Sendspin** providers in Music Assistant.
+   Connect its Home Assistant provider to the same Home Assistant instance
+   with admin access.
+3. Leave **Sendspin music** on in the Encore device's ESPHome settings. Wait for
+   Encore to appear in Music Assistant, then choose it as your player. You don't
+   need to open **Start setup** or copy a pairing token for this setup.
+
+### Find the player
+
+Encore looks for one compatible server on your local network. If it finds none
+or more than one, it waits and checks again. On Android, use **Specify server**
+in Encore's connection settings if discovery fails. The Dot needs discovery;
+Home Assistant has no setting for a Sendspin server address.
+
+Encore requires encrypted pairing and blocks guest playback. For an older or
+standalone encrypted server that can't pair through Home Assistant, see the
+[Android token steps](../devices/android-generic/ADVANCED.md#detailed-setup-dashboards-and-music)
+or the [Echo Dot token steps](../devices/biscuit/README.md#sendspin-music).
+Keep the token private. Turning music off stops playback without forgetting
+paired servers. Revoke trust on the device to forget those servers and change
+the token.
+
+### Pairing and tokens
+
+Encore uses the [ESPHome 2026.11 native API](https://github.com/esphome/esphome/blob/1feda1bcaa861a5f2e933f2c65d599e44f4b132b/esphome/components/api/api_connection.cpp)
+to share its Sendspin client ID and answer token requests over the ESPHome
+connection with the device's Noise key. Music Assistant asks Home Assistant for
+the token, then pairs with the player over Sendspin. Encore doesn't send the
+token in discovery or while music is off. You can reuse the token until you
+revoke trust. Avoid verbose protocol logging during pairing.
 
 ### Device name, announcements, and area
 
-Pairing and ESPHome matching are separate. Like [ESPHome's Sendspin hub at
-`1feda1b`](https://github.com/esphome/esphome/blob/1feda1bcaa861a5f2e933f2c65d599e44f4b132b/esphome/components/sendspin/sendspin_hub.cpp),
-Encore reports the device MAC and hardware labels in the Sendspin hello. Each
-target supplies its identity to the shared ESPHome adapter; Sendspin reuses the
-resulting name, MAC, manufacturer, model, and installed version. On Android the
-MAC is Encore's persisted ESPHome MAC, not the tablet's Wi-Fi MAC.
+Encore tells Music Assistant the device's name and hardware details. Like
+[ESPHome's Sendspin hub at `1feda1b`](https://github.com/esphome/esphome/blob/1feda1bcaa861a5f2e933f2c65d599e44f4b132b/esphome/components/sendspin/sendspin_hub.cpp),
+Encore sends the same MAC address, name, manufacturer, model, and installed
+version it uses for ESPHome. On Android, it uses Encore's saved ESPHome MAC
+address instead of the tablet's Wi-Fi address.
 [Music Assistant 2.10.9](https://github.com/music-assistant/server/blob/2.10.9/music_assistant/providers/sendspin/provider.py)
-uses that MAC to look up the ESPHome device's name and its announcement-capable
-media player in Home Assistant. It does not replace the encrypted Sendspin client
-ID, so existing players can reconnect without re-pairing.
+uses that address to find the device and its **Announcements** player in Home
+Assistant. The pairing ID stays the same, so you don't need to pair again.
 
-After updating Encore, reconnect the player (turn **Sendspin music** off and
-back on if needed). In Music Assistant, check that the existing player shows
-the ESPHome device name and the expected hardware; the ESPHome **Announcements**
-entity must be available in Home Assistant to use that announcement path.
+If Music Assistant shows an old name after an Encore update, turn **Sendspin
+music** off and back on to reconnect. Check the name in Music Assistant. If
+Home Assistant still shows the old name, reload its Music Assistant integration.
+To send announcements, check that Home Assistant lists **Announcements** under
+the ESPHome device.
 [Home Assistant 2026.11](https://github.com/home-assistant/core/blob/2026.11.0/homeassistant/components/music_assistant/entity.py)
-still registers the Music Assistant player as a separate device. If it still
-shows the old labels after Music Assistant has updated them, reload the Home
-Assistant Music Assistant integration. Set the player's area to the same one
-as the ESPHome device in **Settings → Devices & services → Devices** if you
-want both listed in that room.
+lists the Music Assistant player and the ESPHome device separately. To group
+them in the same room, give them the same area under **Settings → Devices &
+services → Devices**.
+
+## Play music by voice
+
+In Voice Incubator, add **Play music** for **in this satellite's area** from
+the Music command library. On the satellite's page, check that **Music** shows
+the player you want. Then say your wake word followed by a request such as
+“play jazz.” You don't have to name the room. Voice Incubator chooses the
+satellite's player or a player in its area. Music Assistant sends the audio
+to Encore when Encore is the target.
+
+See [Music in the Voice Incubator guide](https://github.com/OHF-Voice/integration-voice-incubator/blob/main/GUIDE.md#music)
+for player and area setup and the other music commands.
 
 ## Runtime behavior
 
-- Android uses the clock page for Now Playing, with the time, large album art
-  when supplied, and transport controls. Swiping from full Now Playing to a
-  dashboard shows the floating player. Encore returns to the clock after 30
-  seconds without touch only while music is playing with audio focus.
-  Minimize keeps the floating player over every page and turns off idle return
-  until expanded. Voice and timer panels take priority. Stop restores the
-  plain clock and removes the floating player.
-- On Biscuit, Action pauses authenticated Sendspin playback and can resume a
-  pause it initiated in the same group. Active voice and ringing timers take
-  priority; without active playback or a pause to resume, Action still starts
-  voice when idle. These device interactions add no ESPHome entities.
-- Both targets expose **Sendspin music** as an ESPHome configuration switch,
-  but in Home Assistant, queue and playback controls belong to the Music
-  Assistant player rather than the ESPHome device.
-- Music remains timed while voice attenuates it to 20% of the current music gain.
-  Voice activity includes listening, processing, response drain, follow-up,
-  announcements and ringing timers. Countdown alone does not duck. Local voice
-  activity never pauses a Music Assistant group.
-- Android's Now Playing Stop silences music locally and also requests a group
-  Stop if the server supports it. Android's voice Stop affects only the current
-  voice turn; Biscuit's Action also silences local music when canceling voice
-  or a timer. Voice completion and privacy release do not resume locally
-  stopped music. On Biscuit, start or resume the queue in Music Assistant and
-  press Action while it is playing if local sound is still stopped.
-  Voice output drain never waits for the music queue. Biscuit's ALSA driver
-  cannot atomically stop and snapshot DMA; if a voice cancellation drops shared
-  DMA, music discards uncertain frames and renegotiates instead of replaying them.
-- The device players do not package the [virtual lab](../lab/sendspin/README.md)'s
-  HTTP PCM sink or loopback controls. That lab tests real Music Assistant queue
-  behavior and voice policy with virtual audio, not speaker output on a device.
+- **Android:** The clock page shows **Now Playing** during playback. Swipe to
+  a dashboard to show the floating player. If music keeps playing with audio
+  focus, Encore returns to the clock after 30 seconds without a touch. Tap
+  **Minimize** to keep the floating player and turn off that return. Voice and
+  timer panels take priority. The music **Stop** button clears the player and
+  asks to stop the group if the server supports it. Voice Stop ends the voice turn.
+- **Echo Dot:** During playback, **Action** can pause a group or resume a pause
+  it started in that group. Voice turns and ringing timers take priority over
+  music. Dismissing either can silence music on the Dot. If the queue is
+  playing but the Dot is silent, press **Action** again to resume local sound.
+- **Voice over music:** Encore lowers music to 20% of its current volume during
+  a voice turn, announcement, or ringing timer. A running countdown doesn't
+  lower it. Voice activity doesn't pause the Music Assistant group or restart
+  local playback after you stop music or turn off mic privacy.
 
-## Hardware qualification still required
-
-Cross-builds, protocol checks, and rendered Android tests do not qualify a
-physical speaker route. Qualify each target independently on its exact build:
-
-- Test real format negotiation, latency, CPU/RAM, underruns, speaker quality,
-  output route loss, network recovery, and music/voice/BLE coexistence.
-- Exercise local Stop, privacy release, changes to volume while ducked, disable
-  during playback, and a timer Stop followed by another Incubator turn. Verify
-  trust and settings survive restart and a signed update.
-- On Android, test foreground/background restrictions, headphone and Bluetooth
-  transitions, microphone and speaker concurrency, and AEC over music. Do not
-  assume an available Android audio effect proves cancellation quality.
-- On Biscuit, measure ALSA consumed-frame timing and shared-DMA recovery on the
-  Dot. Negotiating stereo PCM does not make its single speaker stereo.
-- Measure two real devices together for acoustic alignment. Group scheduling,
-  physical synchronization and Music Assistant-managed announcements are separate
-  checks. Wake-over-music is not qualified on either target.
+Android plays music on a separate audio track. The Dot uses a shared Linux
+audio mixer with separate voice and music queues. If stopping voice clears
+the hardware buffer, the Dot reconnects the music stream rather than replay
+audio it might have played. Voice playback doesn't wait for the music queue.

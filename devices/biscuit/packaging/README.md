@@ -17,8 +17,8 @@ source checkout, with the unit in reviewed Biscuit TWRP via fastboot, run
 `python3 devices/biscuit/packaging/install.py install-native` with `--serial`,
 `--candidate`, `--receipt-sha256`, `--public-key`, `--twrp-sha256`, and a new
 private `--backup-dir`. The default checks the signed bytes and device layout
-without writing. Before `--apply`, follow the [clean-install steps to back up
-and clear cache and userdata](../INSTALL.md#3-clear-cache-and-userdata-in-recovery).
+without writing. Before `--apply`, follow the [manual steps to back up and
+clear cache and userdata](../MANUAL-INSTALL.md#3-clear-cache-and-userdata-in-recovery).
 The installer checks for leftover Encore state; it doesn't wipe it for you.
 Use OTA to keep your existing setup.
 

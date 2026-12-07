@@ -1,4 +1,8 @@
-# Echo Spot (1st gen) — Rook development package
+# Echo Spot (1st gen) — Rook technical notes
+
+To use Encore on the 2017 Echo Spot, follow the
+[Android install guide for Rook](../android-generic/README.md#amazon-echo-spot-1st-gen-rook).
+The experimental Linux recipe below is not needed to run the Android app.
 
 Rook is a separate MT8163 board from the Echo Dot (2nd gen, Biscuit). This
 directory currently owns a **reproducible Linux 6.1 kernel and board-tree
@@ -31,10 +35,11 @@ the original vendor baseline, not the SDK available to apps on LineageOS.
   lux; it does not convert the ROM's backlight levels to lux, set panel
   brightness, or apply a Rook-specific calibration. If Android does not expose
   the sensor, the entity is omitted; stale or invalid readings are unavailable,
-  not zero. See [optional illuminance](../android-generic/README.md#optional-illuminance).
+  not zero. See [optional illuminance](../android-generic/ADVANCED.md#optional-illuminance).
 
-Physical qualification is still required. On the exact ROM build in use,
-record `ro.build.version.sdk`, `ro.product.cpu.abilist`, and `dumpsys display`.
+The maintainer has tried Encore on a Rook. For release testing on the exact ROM
+build in use, record `ro.build.version.sdk`, `ro.product.cpu.abilist`, and
+`dumpsys display`.
 After installing, check that setup, the clock and tap-to-show controls, voice
 and timer overlays, settings (including scrolling to the last action), Sendspin
 server entry with the keyboard open, and APK review remain usable at the bezel.
