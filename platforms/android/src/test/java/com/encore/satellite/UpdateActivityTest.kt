@@ -36,6 +36,26 @@ import java.security.MessageDigest
 @Config(sdk = [35], qualifiers = "w1280dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UpdateActivityTest {
+    @Test @Config(sdk = [30], qualifiers = "w480dp-h480dp-round-mdpi")
+    fun roundUpdateReviewFitsTheDisplayAndCanBeDismissed() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
+        preferences.edit().putString("pending", """{"version":"0.2.0-incubator","channel":"stable"}""").commit()
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        val controller = Robolectric.buildActivity(UpdateActivity::class.java).setup()
+        ShadowLooper.idleMainLooper()
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        val window = checkNotNull(dialog.window).attributes
+        assertTrue("Review must fit inside a square inscribed in the 480px circle",
+            window.width in 1..339 && window.height in 1..339)
+        capture("android-rook-update-review")
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        ShadowLooper.idleMainLooper()
+        assertTrue(controller.get().isFinishing)
+        assertTrue(preferences.contains("pending"))
+        controller.pause().stop().destroy()
+    }
+
     @Test fun remoteEnrollmentRequiresLocalConsentAndAllowedInstallSource() {
         val context = RuntimeEnvironment.getApplication()
         val pm = shadowOf(context.packageManager)

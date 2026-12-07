@@ -93,7 +93,7 @@ class BluetoothActivity : ComponentActivity() {
                 onPermissionRecovery = openPermissions.takeIf { permissionsNeedSettings },
                 onRadio = { openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                 onLocation = { openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }, onBack = { finish() })
-            if (consent) AlertDialog(onDismissRequest = { consent = false }, title = { Text("Enable Bluetooth proxy?") },
+            if (consent) DisplayAlertDialog(onDismissRequest = { consent = false }, title = { Text("Enable Bluetooth proxy?") },
                 text = { Text(BluetoothDisclosure) },
                 confirmButton = { TextButton(onClick = {
                     consent = false
@@ -150,7 +150,7 @@ private val bluetoothPermissionAction: String get() = if (android.os.Build.VERSI
     onEnabled: (Boolean) -> Unit, onBack: () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().roundSafeArea().systemBarsPadding(), contentAlignment = Alignment.Center) {
                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Bluetooth proxy setup", style = MaterialTheme.typography.headlineMedium,
@@ -191,7 +191,7 @@ private val bluetoothPermissionAction: String get() = if (android.os.Build.VERSI
     onLocation: () -> Unit, onBack: () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            Column(Modifier.roundSafeArea().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Bluetooth proxy", style = MaterialTheme.typography.headlineMedium)
                 Text(state.status, style = MaterialTheme.typography.titleMedium)

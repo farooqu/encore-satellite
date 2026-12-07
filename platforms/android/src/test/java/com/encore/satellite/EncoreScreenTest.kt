@@ -1449,6 +1449,61 @@ class EncoreScreenTest {
     @Test @Config(qualifiers = "w400dp-h700dp-mdpi")
     fun portraitClockFitsTimeWithAmPm() = checkClock("12", "portrait")
 
+    @Test @Config(sdk = [30], qualifiers = "w480dp-h480dp-round-mdpi")
+    fun roundClockDockAndSettingsStayInsideTheDisplay() {
+        assertTrue(RuntimeEnvironment.getApplication().resources.configuration.isScreenRound)
+        val state = mutableStateOf(ready())
+        compose.setContent {
+            EncoreScreen(state.value, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {})
+        }
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val center = root.center
+        val radius = minOf(root.width, root.height) / 2f
+        fun assertOnPanel(node: SemanticsNodeInteraction) {
+            val bounds = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            for (corner in listOf(bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight)) {
+                assertTrue("$corner lies outside the panel centered at $center", (corner - center).getDistance() < radius)
+            }
+        }
+
+        assertOnPanel(compose.onNodeWithTag("display-clock-time"))
+        capture("android-rook-clock")
+        compose.onNodeWithTag("satellite-display").performTouchInput { click() }
+        val settings = compose.onNodeWithTag("open-settings")
+        assertOnPanel(settings)
+        assertOnPanel(compose.onNodeWithTag("talk"))
+        capture("android-rook-controls")
+        settings.performTouchInput { click() }
+        val done = compose.onNodeWithText("Done")
+        assertOnPanel(done)
+        assertOnPanel(compose.onNodeWithTag("settings-screen"))
+        capture("android-rook-settings")
+        compose.onNodeWithText("Connection details").performScrollTo().performClick()
+        val server = compose.onNodeWithText("Specify server").performScrollTo()
+        assertOnPanel(server)
+        capture("android-rook-settings-scrolled")
+        server.performClick()
+        compose.onNodeWithText("Host and port").assertIsDisplayed()
+        compose.onNodeWithText("Save and connect").assertIsDisplayed()
+        capture("android-rook-server-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        done.performClick()
+        compose.onNodeWithTag("display-clock").assertIsDisplayed()
+
+        compose.runOnIdle {
+            state.value = ready().copy(voiceActive = true, invocation = "manual", phase = "working",
+                heard = "Turn on the kitchen lights.")
+        }
+        assertOnPanel(compose.onNodeWithTag("stop"))
+        capture("android-rook-voice")
+        compose.runOnIdle {
+            state.value = ready().copy(alert = true, voiceActive = true, outputOwner = "alert", outputState = "playing",
+                ring = RingingAlert(40, "Tea", 1))
+        }
+        assertOnPanel(compose.onNodeWithTag("stop-alert"))
+        capture("android-rook-alert")
+    }
+
     private fun checkClock(format: String, orientation: String) {
         Settings.System.putString(RuntimeEnvironment.getApplication().contentResolver, Settings.System.TIME_12_24, format)
         compose.setContent {

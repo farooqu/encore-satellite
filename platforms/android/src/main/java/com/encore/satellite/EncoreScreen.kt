@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -119,9 +121,10 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
         if (panel?.finished == false) onStop()
     }
     fun stopAlert() = onStopAlert(state.ring?.sequence ?: 0L)
+    val round = LocalConfiguration.current.isScreenRound
     MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Color(0xff152330))) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
-            val landscape = maxWidth > maxHeight
+        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).roundSafeArea()) {
+            val landscape = !round && maxWidth > maxHeight
             val displayCovered = settingsVisible || dashboardSetupVisible
             val swipeEnabled = !displayCovered && !foregroundVisible && !pendingWake
             var dockTap by remember(swipeEnabled) { mutableIntStateOf(0) }
@@ -214,7 +217,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                             Icon(painterResource(R.drawable.ic_satellite_settings), contentDescription = "Settings")
                         }
                     }
-                    val dock = Modifier.navigationBarsPadding().padding(16.dp)
+                    val dock = Modifier.navigationBarsPadding().padding(if (round) 4.dp else 16.dp)
                     if (landscape) Column(Modifier.align(AbsoluteAlignment.CenterRight).then(dock),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) { buttons() }
                     else Row(Modifier.align(Alignment.BottomCenter).then(dock),
@@ -245,7 +248,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     else -> lightColorScheme()
                 }
                 MaterialTheme(colorScheme = colors) {
-                    Surface(Modifier.fillMaxSize().testTag("settings-screen").semantics { paneTitle = "Satellite settings" }) {
+                    Surface(Modifier.fillMaxSize().testTag("settings-screen").semantics { paneTitle = "Satellite settings" },
+                        shape = if (round) MaterialTheme.shapes.extraLarge else RectangleShape) {
                         if (choosing != null) DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
                             dashboardAuth, ::closePicker) { saveDisplay(choosing, it); closeSettings() }
                         else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
@@ -372,8 +376,9 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             }
         }
     }
+    val round = LocalConfiguration.current.isScreenRound
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff19343b), Ink)))
-        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape) 64.dp else 128.dp),
+        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape || round) 64.dp else 128.dp),
         contentAlignment = Alignment.Center) {
         val coverSize = if (landscape) minOf((maxWidth - 120.dp) * .42f, maxHeight * .78f, 440.dp)
             else minOf(maxWidth - 56.dp, maxHeight * .40f, 380.dp)
@@ -396,7 +401,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     }
                 }
             } else {
-                Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 28.dp),
+                Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = if (round) 8.dp else 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     artwork(Modifier.size(coverSize))
                     details(Modifier.fillMaxWidth())
@@ -565,7 +570,8 @@ internal fun trustedNavigation(origin: String, value: String): Boolean {
 
 @Composable
 internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(32.dp),
+    val scroll = if (LocalConfiguration.current.isScreenRound) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).then(scroll).padding(32.dp),
         verticalArrangement = Arrangement.Center) {
         Text("Dashboard sign-in needed", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
         Text("Sign in to Home Assistant again. Your dashboards are still saved.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -641,7 +647,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                 var serverDraft by remember { mutableStateOf<String?>(null) }
                 serverDraft?.let { draft ->
                     val endpoint = MusicEndpoint.manual(draft)
-                    AlertDialog(onDismissRequest = { serverDraft = null }, title = { Text("Specify a Sendspin server") },
+                    DisplayAlertDialog(onDismissRequest = { serverDraft = null }, title = { Text("Specify a Sendspin server") },
                         text = {
                             OutlinedTextField(draft, { serverDraft = it }, label = { Text("Host and port") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true, isError = draft.isNotBlank() && endpoint == null,
@@ -654,7 +660,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                         },
                         dismissButton = { TextButton(onClick = { serverDraft = null }) { Text("Cancel") } })
                 }
-                if (revoke) AlertDialog(onDismissRequest = { revoke = false }, title = { Text("Revoke Sendspin pairing?") },
+                if (revoke) DisplayAlertDialog(onDismissRequest = { revoke = false }, title = { Text("Revoke Sendspin pairing?") },
                     text = { Text("Music turns off, all trusted servers are removed, and the old pairing token stops working.") },
                     confirmButton = { TextButton(onClick = { revoke = false; musicSecret = ""; onMusicRevoke() }) { Text("Revoke pairing") } },
                     dismissButton = { TextButton(onClick = { revoke = false }) { Text("Cancel") } })

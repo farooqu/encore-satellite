@@ -7,6 +7,45 @@ release target, or OTA path is implemented here yet. The unlocked Spot's
 diagnostic image has booted to a USB root console; that image includes separate
 bench instrumentation and is not an output of this recipe.
 
+## Android APK on Amazon-OSS LineageOS
+
+The primary Android target is the 2017 Echo Spot running
+[Amazon-OSS LineageOS 18.1 for Rook](https://github.com/amazon-oss/releases/releases/tag/lineage-18.1-rook-v0.3),
+not stock Fire OS or the Linux recipe below. Use the same
+[Encore Android APK and install instructions](../android-generic/README.md#install-the-signed-apk)
+as other Android displays. Android 11 provides API 30 and the ROM's 32-bit ARM
+userspace can use the APK's `armeabi-v7a` libraries. Neither requires a different
+SDK target or a Rook-specific APK. The device tree's shipping API 22 describes
+the original vendor baseline, not the SDK available to apps on LineageOS.
+
+- **Display:** The [v0.3 device dump](https://github.com/HuskerMinion/techo5-spot/blob/b911d1c0a4494a65a8b0a4eb7e6097dd0fbdb024/docs/dumps/rook-lineage-18.1-bench-unit.txt#L539-L541)
+  reports a 480 × 480, 160 dpi display with `FLAG_ROUND`. Encore follows
+  Android's `Configuration.isScreenRound`, not the device name or a square
+  resolution. Its round layout keeps app-owned content and controls within
+  the visible circle, including the viewport for embedded dashboards. The
+  content inside a Home Assistant dashboard or an Android system prompt is
+  still controlled by Home Assistant or the ROM, respectively.
+- **Light:** The [Rook framework overlay at `b27dbfa`](https://github.com/amazon-oss/android_device_amazon_rook/blob/b27dbfaf90155404c16bde2c26b2aefd74abd426/overlays/FrameworksResOverlayRook/res/values/config.xml#L7-L60)
+  uses `android.sensor.light` and defines its own lux-to-backlight curve.
+  Encore reports the Android HAL's `TYPE_LIGHT` readings as **Illuminance** in
+  lux; it does not convert the ROM's backlight levels to lux, set panel
+  brightness, or apply a Rook-specific calibration. If Android does not expose
+  the sensor, the entity is omitted; stale or invalid readings are unavailable,
+  not zero. See [optional illuminance](../android-generic/README.md#optional-illuminance).
+
+Physical qualification is still required. On the exact ROM build in use,
+record `ro.build.version.sdk`, `ro.product.cpu.abilist`, and `dumpsys display`.
+After installing, check that setup, the clock and tap-to-show controls, voice
+and timer overlays, settings (including scrolling to the last action), Sendspin
+server entry with the keyboard open, and APK review remain usable at the bezel.
+Cover and uncover the sensor and check that Home Assistant reports fresh lx
+readings in both conditions. Separately enable adaptive brightness in Android
+and check the panel response. Test microphone, speaker, and Bluetooth on that
+ROM build rather than assuming the display or sensor checks qualify them. A
+[v0.3 field report](https://github.com/amazon-oss/releases/issues/31) found that
+BLE scanning failed and that the physical mic-off button acted as a power key;
+do not rely on that button for microphone privacy on this ROM.
+
 ## Kernel baseline
 
 Use the [pinned kernel.org Linux 6.1.194 archive and shared MT8163 series](../../platforms/linux/mt8163/README.md),

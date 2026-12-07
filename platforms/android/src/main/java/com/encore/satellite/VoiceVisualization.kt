@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -162,6 +163,7 @@ private fun listeningMeter(rms: Float): Float = sqrt(((rms - .006f) / .30f).coer
         sqrt(state.playbackLevel?.coerceIn(0f, 1f) ?: 0f) else 0f
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val still = reducedMotion || !lifecycle.isAtLeast(Lifecycle.State.STARTED)
+    val round = LocalConfiguration.current.isScreenRound
 
     val indicator = if (monitor != 0L) key(monitor) {
         val view = LocalView.current
@@ -198,9 +200,16 @@ private fun listeningMeter(rms: Float): Float = sqrt(((rms - .006f) / .30f).coer
             } else null
             val dim = if (state.night == "on") .72f else 1f
             Box(Modifier.matchParentSize().testTag("voice-edge-glow").drawWithCache {
-                val inset = 2.dp.toPx()
                 val outline = Path().apply {
-                    addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), CornerRadius(11.dp.toPx())))
+                    if (round) {
+                        // Content is inset, but the indicator belongs near the physical bezel.
+                        val radius = (size.minDimension / (2 * ROUND_SAFE_FRACTION) - 8.dp.toPx()).coerceAtLeast(0f)
+                        val center = Offset(size.width / 2, size.height / 2)
+                        addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
+                    } else {
+                        val inset = 2.dp.toPx()
+                        addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset), CornerRadius(11.dp.toPx())))
+                    }
                 }
                 val measure = PathMeasure().apply { setPath(outline, false) }
                 val segment = Path()

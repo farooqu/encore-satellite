@@ -326,13 +326,13 @@ class UpdateActivity : Activity() {
         if (installer.offersRemoteInstallSettings) dialog.setNeutralButton("Remote installs") { _, _ -> showRemoteSettings() }
         if (attempt?.installBusy == true && !installer.installed(attempt)) {
             dialog.setTitle("Encore APK update").setMessage(attempt.getString("status"))
-                .setPositiveButton("Close") { _, _ -> finish() }.show()
+                .setPositiveButton("Close") { _, _ -> finish() }.showInDisplay()
             return
         }
         if (release == null || (attempt != null && installer.installed(attempt))) {
             dialog.setTitle("No downloaded update")
                 .setMessage("Choose a channel and request the APK update through Home Assistant first.")
-                .setPositiveButton("Close") { _, _ -> finish() }.show()
+                .setPositiveButton("Close") { _, _ -> finish() }.showInDisplay()
             return
         }
         dialog.setTitle("Encore APK update")
@@ -359,12 +359,12 @@ class UpdateActivity : Activity() {
                             } }.exceptionOrNull()
                             if (reviewFailure != null) {
                                 AlertDialog.Builder(this).setTitle("Update rejected").setMessage(reviewFailure.message)
-                                    .setPositiveButton("Close") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+                                    .setPositiveButton("Close") { _, _ -> finish() }.setOnCancelListener { finish() }.showInDisplay()
                             }
                         }
                     }.start()
                 }
-            }.setNegativeButton("Later") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+            }.setNegativeButton("Later") { _, _ -> finish() }.setOnCancelListener { finish() }.showInDisplay()
     }
 
     private var enrolling = false
@@ -390,7 +390,7 @@ class UpdateActivity : Activity() {
                 }
             }.setNegativeButton("Close") { _, _ -> finish() }.setOnCancelListener { finish() }
         if (paused) dialog.setNeutralButton("Disable") { _, _ -> enrollmentResult(false) }
-        dialog.show()
+        dialog.showInDisplay()
     }
 
     private fun finishEnrollment() {
@@ -407,7 +407,7 @@ class UpdateActivity : Activity() {
             else -> "Remote installs are off. Updates still need local approval."
         }
         AlertDialog.Builder(this).setTitle("Install from Home Assistant").setMessage(message)
-            .setPositiveButton("Close") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+            .setPositiveButton("Close") { _, _ -> finish() }.setOnCancelListener { finish() }.showInDisplay()
     }
 
     private fun launchInstaller(release: JSONObject, resume: Boolean) {

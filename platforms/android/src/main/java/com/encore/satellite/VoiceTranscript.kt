@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -102,7 +103,9 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
             scroll.scrollTo(scroll.maxValue)
         }
     }
-    Surface(Modifier.fillMaxSize().testTag("voice-transcript").semantics { paneTitle = "Voice conversation" }, color = colors.background) {
+    val shape = if (LocalConfiguration.current.isScreenRound) MaterialTheme.shapes.extraLarge else RectangleShape
+    Surface(Modifier.fillMaxSize().testTag("voice-transcript").semantics { paneTitle = "Voice conversation" },
+        color = colors.background, shape = shape) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.background,
             phase.color.copy(alpha = .07f).compositeOver(colors.background)))).safeDrawingPadding()) {
             val compact = maxWidth < 520.dp || maxHeight < 420.dp
@@ -181,10 +184,11 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
 @Composable internal fun TimerSheet(state: EncoreState, timers: List<TimerCountdown>,
     ringing: Boolean, pendingWake: Boolean, modifier: Modifier, onClose: () -> Unit, onStopAlert: () -> Unit) {
     val ringingNames = state.ring?.names.orEmpty().takeIf { ringing }.orEmpty()
+    val shape = if (LocalConfiguration.current.isScreenRound) RoundedCornerShape(26.dp)
+        else RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     MaterialTheme(colorScheme = voiceColors()) {
         val colors = MaterialTheme.colorScheme
-        Surface(modifier.testTag("timer-sheet"), color = colors.surface,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp), shadowElevation = 8.dp) {
+        Surface(modifier.testTag("timer-sheet"), color = colors.surface, shape = shape, shadowElevation = 8.dp) {
             Column(Modifier.navigationBarsPadding().padding(start = 18.dp, top = 3.dp, end = 18.dp, bottom = 8.dp)) {
                 if (!ringing) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Timers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })

@@ -13,8 +13,6 @@ import android.util.Base64
 import android.webkit.WebView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -254,9 +252,9 @@ internal fun DashboardAuth.installBridge(view: WebView, session: DashboardSessio
 @Composable
 internal fun DashboardEnrollmentDialog(device: String, origin: String, qr: Bitmap?, account: String?, error: String,
     onCancel: () -> Unit, onAccept: () -> Unit, onRetry: () -> Unit) {
-    AlertDialog(onDismissRequest = onCancel, title = { Text("Sign in with your phone") },
+    DisplayAlertDialog(onDismissRequest = onCancel, title = { Text("Sign in with your phone") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("$device · $origin")
                 if (account != null) {
                     Text("Home Assistant signed in as $account. Use this account only if it's your intended satellite account.")

@@ -7,6 +7,7 @@ use the [Assistant app](../android-assistant/README.md).
 We installed the signed 0.1.63 APK on a Galaxy Tab A7 Lite (SM-T220, Android
 14, LineageOS 21 GSI) and reached **Pair with Home Assistant**. We stopped
 before pairing, voice, or OTA tests. We haven't verified a Meta Portal install.
+The primary Android target is the [2017 Echo Spot (Rook) on Amazon-OSS LineageOS](../rook/README.md#android-apk-on-amazon-oss-lineageos).
 
 ## Install the signed APK
 

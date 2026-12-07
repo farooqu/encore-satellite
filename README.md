@@ -30,6 +30,7 @@ Physical playback and cross-device sync are not yet qualified.
 
 | Device | Guide |
 | --- | --- |
+| Echo Spot (1st gen, Rook) | [Use the Android APK on Amazon-OSS LineageOS 18.1](devices/rook/README.md#android-apk-on-amazon-oss-lineageos). This is the primary Android display target; physical qualification is pending. |
 | Android phone | [Install and set up Encore Satellite Assistant](devices/android-assistant/README.md#install-the-signed-apk) for personal voice input. |
 | Android tablet or display | [Install and set up Generic Android](devices/android-generic/README.md#install-the-signed-apk), with an optional Home Assistant dashboard. On a Galaxy Tab A7 Lite, 0.1.63 reached the Home Assistant pairing screen. |
 | Echo Dot (2nd gen, Biscuit) | [Install the Alpine build and enroll the Dot](devices/biscuit/INSTALL.md). You need an unlocked Dot and verified recovery. |

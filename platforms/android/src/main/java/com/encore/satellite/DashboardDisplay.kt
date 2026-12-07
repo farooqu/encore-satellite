@@ -113,7 +113,8 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
 
 @Composable private fun DisplayClock() {
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0]
+    val configuration = LocalConfiguration.current
+    val locale = configuration.locales[0]
     val timeFormat = DateFormat.getTimeFormat(context)
     val dateFormat = DateFormat.getLongDateFormat(context)
     val dayFormat = java.text.SimpleDateFormat("EEEE", locale)
@@ -123,8 +124,9 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
     timeFormat.timeZone = zone
     dateFormat.timeZone = zone
     dayFormat.timeZone = zone
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("display-clock").background(Brush.verticalGradient(
-        listOf(Color(0xff101e29), Color(0xff0a121b)))),
+    val background = if (configuration.isScreenRound) Modifier else Modifier.background(Brush.verticalGradient(
+        listOf(Color(0xff101e29), Color(0xff0a121b))))
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("display-clock").then(background),
         contentAlignment = Alignment.Center) {
         val landscape = maxWidth > maxHeight
         val maxTimeSize = with(LocalDensity.current) { (maxHeight * .48f).toSp().value.coerceAtLeast(12f).sp }
