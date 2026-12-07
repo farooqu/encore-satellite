@@ -171,12 +171,13 @@ class EncoreService : Service() {
             runCatching { setBluetoothEnabled(true) }.onFailure { problem("Could not save Bluetooth setting") }
             return START_NOT_STICKY
         }
-        val channel = NotificationChannel("encore", "Encore satellite", NotificationManager.IMPORTANCE_LOW)
+        val appName = getString(R.string.encore_app_name)
+        val channel = NotificationChannel("encore", appName, NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, EncoreService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, "encore").setSmallIcon(R.drawable.ic_encore)
-            .setContentTitle("Encore Incubator").setContentText(if (updateReconnect) "Encore updated. Open Encore to restore microphone access."
+            .setContentTitle(appName).setContentText(if (updateReconnect) "Encore updated. Open Encore to restore microphone access."
                 else "Satellite running; voice and music controls are available in the app")
             .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "Stop satellite", stop).build()).build()
         try {

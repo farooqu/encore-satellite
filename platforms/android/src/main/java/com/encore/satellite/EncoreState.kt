@@ -30,7 +30,7 @@ data class RingingAlert(val sequence: Long, val name: String, val count: Int, va
 data class EncoreState(
     val running: Boolean = false,
     val microphoneReady: Boolean = false,
-    val name: String = "Encore Incubator",
+    val name: String = "Encore Satellite",
     val phase: String = "disconnected",
     val connected: Boolean = false,
     val muted: Boolean = false,

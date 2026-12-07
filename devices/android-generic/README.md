@@ -404,7 +404,7 @@ saved local Stop. The screen stays awake while the Activity is visible.
 
 Encore still opens as a regular app from the existing launcher. To make it the
 tablet's Home screen, open Encore's gear → **Make Encore Home** and confirm in
-Android. On devices without the Home approval prompt, select **Encore Incubator**
+Android. On devices without the Home approval prompt, select **Encore Satellite**
 in Android's Home app picker. Encore does not change the default itself.
 Once selected, the Home button or gesture returns to Encore instead of the old
 launcher. The dashboard is fullscreen and keeps the screen awake while visible;
