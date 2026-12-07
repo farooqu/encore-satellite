@@ -68,7 +68,7 @@ class EncoreService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        audio = AudioIo(this)
+        audio = AudioIo(this, voiceAec = true, preferPlatformAec = true)
         bluetooth = BluetoothHost(this)
         mutable.value = mutable.value.copy(manualMusicServer = musicPrefs.getString("manual_server", null))
         ContextCompat.registerReceiver(this, musicRoute, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),

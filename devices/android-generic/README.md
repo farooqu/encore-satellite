@@ -185,15 +185,19 @@ Use a build machine with sufficient RAM: the initial 2 GB orb exhausted memory;
 the complete APK/test/lint build passed in an `a1.large` orb. Default settings use
 two Gradle workers and a 3 GB Gradle heap.
 
-## Voice AEC3
+## Voice echo cancellation
 
-Voice capture uses AEC3 by default in debug and release APKs. The build compiles
-the checksum-pinned freedesktop WebRTC Audio Processing 1.3 source for both ARM
-ABIs, with Abseil pinned by the upstream Meson wrap, and packages the JNI library
-and dependency notices. No Kiosk code, OS changes, root, playback-capture grant,
-or physical loopback input is used.
+Voice capture prefers Android's `VOICE_COMMUNICATION` source with an enabled
+`AcousticEchoCanceler` attached to that recorder's session. If that source or
+effect cannot start, Encore opens a `VOICE_RECOGNITION` recorder and uses its
+existing WebRTC AEC3 path instead. It does not run AEC3 over the platform AEC
+stream or fall back to unprocessed capture. The APK still packages the
+checksum-pinned freedesktop WebRTC Audio Processing 1.3 JNI library for both ARM
+ABIs, with Abseil pinned by the upstream Meson wrap, and its dependency notices.
+Neither path requires OS changes, root, playback-capture permission, or a
+physical loopback input.
 
-The assistant `AudioTrack` provides the accepted 16 kHz mono PCM for replies,
+For the AEC3 fallback, the assistant `AudioTrack` provides the 16 kHz mono PCM for replies,
 announcements and timer cues that reach that sink. Accepted writes only enter
 the queue; the track timestamp/playback head determines which portion was
 presented. Capture and render are mapped to the same monotonic clock, with
@@ -216,23 +220,18 @@ spoken Stop under overlap.
 
 Local ordinary wake (idle), spoken Stop (armed for response playback,
 announcements and alerts), and active/follow-up call input share the one capture
-path through the existing Incubator adapter. The APK supplies AEC3's
-output on the existing primary call route. `listen` means call listening and
-follow-up. Android separately advertises `monitor` and `monitor_result` for
-Live Monitor on the primary route. `aec`, `monitor_aec`, and `intercom` remain
-false. Do not enable call AEC
-until measured; the shared Biscuit precedent sends the **same** cleaned mono
-PCM on `0x08` before `0x03` with zero relative lead and matching pre-roll. No
-second physical lane is required by the protocol.
+path through the Incubator adapter. Android advertises `aec`, `monitor_aec`, and
+`intercom`. Like Biscuit, it sends the same cleaned PCM on both call routes
+with zero relative lead and matching pre-roll. The AEC monitor route supplies
+current PCM for voice enrollment and Teach Wake Word; Live Monitor also reports
+wake scores for active mixednet models without answering. Intercom uses only
+the primary monitor route while also playing incoming speech.
 
-Live Monitor sends current primary PCM and report-only wake scores for any
-active mixednet models. Voice enrollment and Teach Wake Word require the separate
-AEC monitor route and remain unavailable, as does two-way intercom.
 [Voice PE at `8ba314e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/PROTOCOL.md#monitoring-and-the-intercom)
-also streams primary PCM and reports detections without answering, but can
-advertise AEC capture and intercom. Android leaves those routes off until
-qualified. Instead of Voice PE's ring, Android uses a foreground screen
-indicator: it cannot provide a persistent local recording cue while hidden.
+uses distinct XMOS taps and shows a recording ring. Android uses one processed
+capture stream because it does not need a separate hardware tap to provide the
+AEC wire routes. It uses a foreground screen indicator instead of the ring
+because it cannot provide a persistent local recording cue while hidden.
 For an admitted request, the screen shows the visible mic edge band without
 requiring a local tap. Android confirms the exact request only after
 fresh mic samples arrive and the indicator draws in a shown, focused window.
@@ -241,24 +240,25 @@ Stop cancels the request; Mute cancels it and latches mic privacy. Permission or
 capture loss, leaving the focused screen, and disconnect also end the stream.
 The service notification and OS mic dot do not replace the app indicator. Keep
 this unauthenticated protocol on an isolated trusted LAN.
-`go test ./devices/android-generic/mobile -run TestAndroidOffersPrimaryMonitor`
+`go test ./devices/android-generic/mobile -run TestAndroidOffersAECMonitor`
 checks the advertised routes, indicator admission and revocation on the wire.
 
-For future full intercom support, the reference companion is
-the unpublished `encore-loopback-intercom` revision
+Android uses the same intercom protocol as Biscuit, so start with the Voice
+Incubator server that already works with Biscuit. The paired lab used the
+unpublished `encore-loopback-intercom` revision
 `ef556aea47337be17340d1499acd99e9b2f3b9ce`, based on upstream
 [`ffd4f23`](https://github.com/OHF-Voice/voice-incubator/commit/ffd4f23520d8e4c845741a0c9da797b50995d5f6).
 See the [paired verification and patch handoff](https://ampcode.com/threads/T-01a1f425-c4ad-7081-b906-3b3728b201d8).
-Stock `v0.3.3` emits unmarked connect tones. The compatible companion marks
-cues as announcements, waits for both connect drains before relay, correlates
-request IDs with `monitor_result`, and retires both relay streams on Stop without
-acknowledging discarded playback as drained. The companion is necessary, not
-sufficient: Android still needs its own route qualification and recording gate.
+The lab companion marks cues as announcements, waits for both connect drains
+before relay, correlates request IDs with `monitor_result`, and retires both
+relay streams on Stop without acknowledging discarded playback as drained.
+Servers that send unmarked connect tones may start relay after a playback
+timeout instead. The lab patch is not required for basic relay.
 
-On the exact LineageOS Tab A7 Lite and Meta Portal units, record model/ABI,
-OS and vendor builds, selected routes and input effect state. Compare identical
-levels and speech with a pre-AEC3 build, the current build, and (as a separate
-comparator) Android's session AEC on `VOICE_COMMUNICATION`. Measure echo reduction, self-wake/false
+The protocol routes are enabled without an on-device acoustic result. If issues
+occur, record model/ABI, OS and vendor builds, selected routes and input effect
+state. On the affected unit, compare Android session AEC with the AEC3 fallback
+at identical levels. Measure echo reduction, self-wake/false
 Stop, near-end and overlapping speech, Stop latency, route/focus recovery,
 sustained delay/drift, CPU/heat and underruns. Use real Incubator model push,
 wake/reply and follow-up; then qualify monitor indicator and teardown, intercom,
@@ -470,7 +470,7 @@ Home support on Portal.
 - Incoming audio and remote mic sessions keep their existing edge indicator and
   Stop/privacy controls. Fresh mic RMS and measured playback animate that edge;
   queued audio and missing samples do not create motion. Reduced motion removes
-  the traveling highlight. No enrollment or wake-training capability is added.
+  the traveling highlight.
 - Tap the display to reveal the idle controls, on the right in landscape and
   along the bottom in portrait. They hide five seconds after the last tap.
   The gear opens full-screen Settings, where music controls live.
@@ -478,9 +478,8 @@ Home support on Portal.
   the microphone. Muting clears session pre-roll, cancels active voice, and
   releases the microphone. Android screenshots remain disabled for the running
   Activity, including locally revealed pairing keys.
-- Only server-requested Incubator follow-ups exist. No Assist, runtime route
-  switching, Assist-only follow-up toggle, enrollment stream, advertised wire
-  AEC route is included.
+- Only server-requested Incubator follow-ups exist. There is no Assist adapter
+  or Assist-only follow-up toggle.
 - The paired ESPHome endpoint exposes **Announcements** for Home Assistant TTS
   and URL playback. Like Biscuit, it accepts PCM16, 16 kHz mono WAV and supports
   Stop through Home Assistant. It uses the shared voice output and respects its

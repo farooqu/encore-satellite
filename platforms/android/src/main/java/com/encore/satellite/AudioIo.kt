@@ -11,13 +11,17 @@ import android.media.AudioRecord
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import com.encore.engine.mobile.Audio
 import kotlin.math.sqrt
 
 /** One microphone feeds both the local model executor and the voice transport. */
-class AudioIo internal constructor(private val context: Context, voiceAec: Boolean) : Audio {
+class AudioIo internal constructor(private val context: Context, voiceAec: Boolean,
+                                   private val preferPlatformAec: Boolean = false) : Audio {
     constructor(context: Context) : this(context, voiceAec = true)
 
     private val reference = if (voiceAec) VoiceReference() else null
@@ -64,6 +68,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         microphone = microphone.copy(level = 0f, waveform = emptyList())
     }
     @Volatile private var recorder: AudioRecord? = null
+    private var platformEffect: AcousticEchoCanceler? = null
     private var captureThread: Thread? = null
     private val outputLock = Any()
     private var track: AudioTrack? = null
@@ -81,32 +86,51 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         playback.firstOrNull()?.level
     }
 
-    @SuppressLint("MissingPermission")
-    fun startCapture(consume: (ByteArray) -> Unit, failure: () -> Unit) {
-        if (recording) return
-        check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    @SuppressLint("MissingPermission") // startCapture checks the permission before opening either source.
+    private fun openCapture(platformAec: Boolean): Pair<AudioRecord, AcousticEchoCanceler?> {
         val input = AudioRecord.Builder()
-            // Do not advertise AEC/raw-reference capture on an unqualified tablet.
-            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            .setAudioSource(if (platformAec) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                else MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(format(AudioFormat.CHANNEL_IN_MONO))
             .setBufferSizeInBytes(maxOf(6400, AudioRecord.getMinBufferSize(16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
             .build()
+        var effect: AcousticEchoCanceler? = null
         try {
             check(input.state == AudioRecord.STATE_INITIALIZED)
+            if (platformAec) {
+                effect = checkNotNull(AcousticEchoCanceler.create(input.audioSessionId))
+                check(effect.enabled || effect.setEnabled(true) == AudioEffect.SUCCESS)
+            }
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            check(effect == null || effect.enabled)
+            return input to effect
         } catch (error: Exception) {
+            effect?.release()
             input.release()
             throw error
         }
+    }
+
+    fun startCapture(consume: (ByteArray) -> Unit, failure: () -> Unit) {
+        if (recording) return
+        check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        val platform = if (preferPlatformAec) try {
+            if (AcousticEchoCanceler.isAvailable()) openCapture(platformAec = true) else null
+        } catch (error: RuntimeException) {
+            Log.w("EncoreAudio", "Android session AEC unavailable; using Encore AEC3", error)
+            null
+        } else null
+        val (input, effect) = platform ?: openCapture(platformAec = false)
+        platformEffect = effect
         recorder = input
         recording = true
         captureThread = Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
             var aec: VoiceAec? = null
             try {
-                if (reference != null) aec = VoiceAec()
+                if (effect == null && reference != null) aec = VoiceAec()
                 val block = ByteArray(if (aec != null) AEC_BLOCK_BYTES else 640)
                 val render = ByteArray(AEC_BLOCK_BYTES)
                 val captureTimestamp = AudioTimestamp()
@@ -202,6 +226,8 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         recorder?.let { runCatching { it.stop() } }
         captureThread?.join(1000)
         captureThread = null
+        platformEffect?.release()
+        platformEffect = null
         recorder?.release()
         recorder = null
     }

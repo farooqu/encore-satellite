@@ -15,7 +15,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 )
 
-func TestAndroidOffersPrimaryMonitorOnlyAfterVisibleIndicator(t *testing.T) {
+func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 	dir := t.TempDir()
 	b, err := json.Marshal(settings{MAC: "02:11:22:ab:cd:ef", Key: (esphome.PSK{7, 42}).String()})
 	if err != nil {
@@ -65,12 +65,12 @@ func TestAndroidOffersPrimaryMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 		t.Fatalf("missing display capability or changed protocol: %v", hello)
 	}
 	for _, flag := range []string{"aec", "monitor_aec", "intercom"} {
-		if hello[flag] != false {
-			t.Fatalf("unqualified %s advertised: %v", flag, hello)
+		if hello[flag] != true {
+			t.Fatalf("missing %s capability: %v", flag, hello)
 		}
 	}
-	if hello["aec_lead_samples"] != nil {
-		t.Fatalf("unavailable routes advertised: %v", hello)
+	if hello["aec_lead_samples"] != float64(0) {
+		t.Fatalf("the two wire routes should share the same capture clock: %v", hello)
 	}
 	request := func(body string, id int, accepted bool) {
 		t.Helper()
@@ -91,7 +91,6 @@ func TestAndroidOffersPrimaryMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	request(`{"active":true,"intercom":true,"request_id":41}`, 41, false)
 	capture([]byte{9, 0, 22, 0}) // Never appears in the monitor's live stream.
 	request(`{"active":true,"request_id":42}`, 42, true)
 	id := r.engine.Snapshot().MonitorID
@@ -111,6 +110,9 @@ func TestAndroidOffersPrimaryMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 		pcm := make([]byte, 640)
 		pcm[0] = byte(43 + i)
 		capture(pcm)
+		if got := read(0x0C); !slices.Equal(got, pcm) {
+			t.Fatal("AEC monitor did not send exactly the current PCM")
+		}
 		if got := read(0x0A); !slices.Equal(got, pcm) {
 			t.Fatal("monitor did not send exactly the current primary PCM")
 		}

@@ -132,10 +132,11 @@ func OpenWithBluetoothDefault(directory string, output Audio, supported bool) (*
 	r.engine.SetMuted(r.config.Muted)
 	r.announcements = announcements.New(r.engine)
 	r.microphone = sensors.NewMicrophone(r.config.Muted)
-	// Live Monitor uses the primary capture and the foreground indicator gate.
-	// Keep the separate wire AEC and intercom capabilities off.
+	// The Android host supplies one echo-cancelled stream to both wire routes.
+	// Monitoring and intercom still require the foreground recording indicator.
 	r.voice = &incubator.Server{
-		Engine: r.engine, Name: r.Name(), MAC: r.config.MAC, Version: "0.1.0-android", EnableModels: true, Monitor: true,
+		Engine: r.engine, Name: r.Name(), MAC: r.config.MAC, Version: "0.1.0-android", EnableModels: true,
+		CallAEC: true, MonitorAEC: true,
 		EarlyTranscript: true, ReplyChunks: true, TimerNames: true,
 	}
 	r.proxy = r.newBluetooth(nil)
