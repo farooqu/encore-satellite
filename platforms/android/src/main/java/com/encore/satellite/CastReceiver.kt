@@ -1,6 +1,6 @@
 package com.encore.satellite
 
-/** Supplied by an approved runtime only after it verifies Google device authorization. */
+/** Supplied by the Cast host only once it holds device authorization that the engine checked. */
 internal fun interface AuthorizedCastReceiver {
     /** Starts listening and discovery; closing the returned session stops both and ends playback. */
     fun start(): AutoCloseable

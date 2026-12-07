@@ -64,6 +64,15 @@ Encore assistant. No Kiosk Satellite application code or assets are included.
   reuse MIT Techo5 code at the Techo5 pin above; HCI framing and proxy UUID/flag
   conversions adapt small parts of that source. `licenses/Techo5-MIT.txt` applies
   to these portions too. Kernel/firmware research is not kernel/firmware inclusion.
+- `backends/cast/cast_channel.proto` and its generated code are Chromium's
+  published Cast V2 channel schema, under its BSD-3-Clause license retained in
+  `licenses/Chromium-BSD.txt`. `backends/cast` is an independent Go implementation of
+  the receiver behavior that the
+  [Cast Audio Receiver Lab](https://github.com/Allcrafter1/cast-audio-receiver-lab)
+  documented and observed at `e56aa32df13168657a70ba42d97fd5821d8533cc`: its authentication
+  bundle format, recorded device-authentication responses and audio-speaker
+  advertisement. No lab or Vibecast source is included, and no authentication material
+  is bundled; a device imports the lab's separately published bundle at runtime.
 - `github.com/godbus/dbus/v5` supplies D-Bus transport under its BSD-2-Clause
   license in the pinned module source. BlueZ and Linux are separate system
   components with their own licenses; no BlueZ C code or kernel binaries are

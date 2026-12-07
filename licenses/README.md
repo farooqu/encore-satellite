@@ -12,6 +12,8 @@ binary inventory.
   bridge. Exact linked subsets still come from the final binary/AAR build records.
 - `go-qrcode-MIT.txt` preserves the license for `github.com/skip2/go-qrcode`,
   used to encode the Android dashboard sign-in QR code.
+- `Chromium-BSD.txt` preserves the BSD license of Chromium's published Cast V2
+  channel schema (`backends/cast/cast_channel.proto`) and its generated code.
 - `Android-Dependencies-NOTICE.txt` records 134 resolved Maven components and
   preserves supplied AAR/JAR notices, SLF4J's MIT text and Bouncy Castle 1.80's
   `org/bouncycastle/LICENSE.java` permission text. Some resolved components are

@@ -29,18 +29,40 @@ There is no separate pairing button.
 On the tablet, this setting is labeled **Media player**; the ESPHome name stays
 unchanged to preserve the Home Assistant entity. The player supports Sendspin only.
 
-Android's Cast lifecycle is gated on both **Media player** being enabled and
-an authorized receiver being supplied to `EncoreService`. The app currently
-ships no Cast runtime, so it does not listen for Cast sessions or advertise a
-Cast target. **TODO (Android Google Cast):** Connect the Google-approved
-runtime and its provisioning flow. The runtime must supply an
-`AuthorizedCastReceiver` only after verifying device authorization and report
-authorization loss so Encore can close the receiver.
+Android's Cast lifecycle is gated on both **Media player** being enabled and an
+authorized receiver being supplied to `EncoreService`. With **Media player** on, the
+tablet imports the device-authentication bundle that the
+[Cast Audio Receiver Lab](https://github.com/Allcrafter1/cast-audio-receiver-lab)
+observed and published, advertises itself as a Cast audio speaker, and serves the Cast
+V2 channel. This is not a Google-approved identity. The bundle replays the responses a
+reference receiver produced for one shared Cast device identity, and each response
+signs only the short-lived TLS certificate it was recorded with. Google can revoke the
+identity, a sender can require responses bound to its challenge, and the stored coverage
+ends on 2030-12-06; any of these ends Cast on Encore.
+
+Encore pins the release manifest's hash, checks that the bundle matches the manifest,
+verifies every recorded response before serving any of them, and moves to the next
+recorded identity as each certificate expires. It does not listen or advertise while
+the setting is off, while the bundle cannot be imported or checked, or when no identity
+is valid for the tablet's date. The material was not issued to Encore and is not bundled
+in the repository or APK; the tablet downloads it once from the lab's separate release
+and keeps it privately, and never replaces an existing import on its own.
+
+Source findings, checked against the lab's `2026.09.20` bundle at lab revision
+`e56aa32df1` (773 recorded identities, 2026-09-12 through 2030-12-06): every recorded
+response verifies with the bundle's device certificate over its own TLS certificate
+bytes, the server presents exactly those bytes, and a real Cast sender library
+connects and reads the receiver state. Not yet observed on a device: the stock Android Cast sender accepting the tablet, and DNS-SD
+discovery through Android's registrar.
+
+No Cast application is registered. A sender can discover the tablet, authenticate and
+read its receiver state, but every application launch, including YouTube Music, is
+refused, so nothing plays yet. **TODO (Android Google Cast):** add application
+providers, starting with YouTube Music, and resolve playable audio without yt-dlp.
 
 Keep Cast independent of Sendspin's ESPHome pairing gate when connecting its
-playback and setup UI. Route playback state and transport
-controls from the active input through Encore's Android player controls and
-audio focus. Turning **Media player** off must stop playback and take both
+playback and setup UI. Once an application plays, route its playback state and transport
+controls through Encore's Android player controls and audio focus. Turning **Media player** off must stop playback and take both
 inputs offline. On a physical Android tablet, verify discovery, audible
 playback, pause, skip, and switch-off from the stock Android YouTube Music
 app, with neither Home Assistant nor Music Assistant running. Linux is out of

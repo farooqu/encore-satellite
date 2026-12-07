@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/farooqu/encore-satellite/backends/bluetooth"
+	"github.com/farooqu/encore-satellite/backends/cast"
 	esphomeadapter "github.com/farooqu/encore-satellite/backends/esphome"
 	"github.com/farooqu/encore-satellite/backends/esphome/announcements"
 	"github.com/farooqu/encore-satellite/backends/esphome/controls"
@@ -84,6 +85,9 @@ type Runtime struct {
 	light               *illuminance.Monitor
 	microphone          *sensors.Microphone
 	captureSuspended    bool
+	cast                *cast.Server
+	preparedCast        *cast.Bundle
+	preparedCastSum     [32]byte
 }
 
 func Open(directory string, output Audio) (*Runtime, error) {
@@ -374,6 +378,7 @@ func (r *Runtime) Close() {
 		r.control = nil
 		r.sendspinPairing = esphome.SendspinPairing{}
 		r.pairing = ""
+		r.cast = nil
 		r.engine.SetMuted(true)
 		// Shutdown gates this runtime without changing the saved preference.
 		r.microphone.SetMuted(true)

@@ -47,6 +47,7 @@ class EncoreService : Service() {
     private var musicRetry: Job? = null
     private val musicPrefs by lazy { getSharedPreferences("sendspin", MODE_PRIVATE) }
     private val castReceiver = CastReceiver()
+    private lateinit var castHost: CastHost
     private var castAuthorization: AuthorizedCastReceiver? = null
     private val musicDiscovery by lazy { MusicDiscovery(this, ::musicDiscovered) }
     private val musicRoute = object : BroadcastReceiver() {
@@ -94,6 +95,7 @@ class EncoreService : Service() {
                     deviceOwnerAdb = DeviceOwnerAdb(this, it::adbChanged).also(it::configureAdb)
                 }
                 bluetooth.attach(it)
+                castHost = CastHost(this, it, scope, ::setCastAuthorization) { musicProblem(it) }
                 mutable.value = mutable.value.copy(name = it.name(), espHomeFriendlyName = it.espHomeFriendlyName())
                 updates = ApkUpdates(this, it, scope)
             }
@@ -316,13 +318,14 @@ class EncoreService : Service() {
     // Once the paired player has started, it can reopen without the microphone.
     internal fun startForSavedMusic() = musicPrefs.getBoolean("enabled", false)
 
-    // Called on the main thread by the approved runtime after verification or on loss of authorization.
+    // Called on the main thread by the Cast host once it holds authorization or when it is lost.
     internal fun setCastAuthorization(authorization: AuthorizedCastReceiver?) {
         castAuthorization = authorization
         updateCastReceiver()
     }
 
     private fun updateCastReceiver(enabled: Boolean = mutable.value.running && musicEnabled()) {
+        if (::castHost.isInitialized) castHost.update(enabled)
         runCatching { castReceiver.update(enabled, castAuthorization) }.onFailure {
             android.util.Log.w("EncoreCast", "Could not update Cast receiver")
         }
