@@ -61,9 +61,10 @@ offers the same verified APK through the local installer. Unmanaged devices
 without the required Android version and approvals use local review from the start. Tap the
 notification or **Settings → Review downloaded update**; approve the source if
 needed, then approve the Android installer. No remote request opens an Activity.
-Notification permission is optional. A failure or cancellation does not advance
-the installed version; a verified local request stays retryable until it expires
-or is superseded.
+Notification permission is optional. Encore reports an explicit Android install
+failure separately from a return without a definitive result (for example,
+cancelling the installer). Neither advances the installed version; a verified
+local request stays retryable until it expires or is superseded.
 
 Only the replacement APK reports its new installed version. After a tracked
 native install (including its local confirmation fallback), Encore attempts to
@@ -216,15 +217,67 @@ package revision cannot authorize an older/equal core through ordinary OTA.
   ([app requirements](https://developers.meta.com/vr/documentation/android-apps/portal-create-app/)).
   This generic package targets 35: do not claim Portal compatibility from minSdk
   alone. Verify OS/ABI, installer/settings availability, launcher, foreground
-  service, WebView and microphones on the exact unit. If its firmware lacks a
-  usable package installer, verified ADB installation remains a manual recovery
-  path; this implementation does not relay ADB commands from ESPHome.
+  service, WebView and microphones on the exact unit. If Android refuses the
+  local install, see [Meta Portal USB recovery](#meta-portal-usb-recovery).
 - ADB installation is a privileged host action; it does not grant the installed
   app that privilege. Normal APK signing and `REQUEST_INSTALL_PACKAGES` do not
   grant `INSTALL_PACKAGES` or device-owner status.
 - Encore uses [Android's conditional self-update API](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)),
   not device administration or a privileged Portal helper. Android's installer
   makes the final decision, including when device policy requires a prompt.
+
+### Meta Portal USB recovery
+
+On the tested unmanaged Portal (Android 10/API 29), three signed dev.52 → dev.54
+attempts passed Encore verification and Android confirmation before
+`FacebookAppVerifier` logged `App certificate rejected` and Android ended the
+sessions with `INSTALL_FAILED_VERIFICATION_FAILURE` (`-22`). Package history
+shows a fourth `-22` at the same session size, but that is an installed-size
+estimate, not proof of its version. The exact signed dev.54 APK verified for
+API 29, matched the dev.52 signer, and installed in place via authorized USB
+with app data retained. This demonstrates recovery on that unit, not OTA
+compatibility.
+
+The public `ACTION_INSTALL_PACKAGE` result with `EXTRA_RETURN_RESULT` reports
+success (`RESULT_OK`) or failure (`RESULT_FIRST_USER`), not the verifier's
+decision or reason. A `RESULT_CANCELED` return can mean cancellation or that no
+definitive result was delivered. In AOSP [`android-10.0.0_r47`'s InstallFailed](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-10.0.0_r47/packages/PackageInstaller/src/com/android/packageinstaller/InstallFailed.java),
+the detailed package-manager code is sent in a hidden extra, not a public API
+contract. A caller-owned `PackageInstaller` session still goes through Android
+verification; AOSP maps verifier failure to `STATUS_FAILURE_ABORTED`, which is
+not verifier-specific. Its optional status message can provide a diagnostic,
+but it is not a structured verifier result. No supported in-app install path
+that honors Meta's policy is known to succeed on this firmware. Don't disable
+the verifier, change signers, or uninstall Encore to work around it.
+
+1. On a trusted computer, get `encore-android.apk` from the intended [official
+   Encore release](https://github.com/farooqu/encore-satellite/releases). Verify
+   its SHA-256 against the expected digest from trusted release metadata. Check
+   the APK with `apksigner verify --min-sdk-version 29 --max-sdk-version 29
+   --print-certs encore-android.apk`. Match the signer SHA-256 to the trusted
+   installed release's signer (or pull and verify the installed base APK using
+   the path from `adb shell pm path com.encore.satellite.incubator`). Use
+   `aapt dump badging encore-android.apk` to confirm the same package ID,
+   `com.encore.satellite.incubator`, and a strictly higher versionCode than the
+   installed one (check with `adb shell dumpsys package com.encore.satellite.incubator`).
+   Stop if any check fails. Do not use a debug APK, a downgrade, or an APK from an
+   unverified source.
+2. Follow Meta's [ADB setup](https://developers.meta.com/vr/documentation/android-apps/portal-setup/)
+   and authorize the computer on the Portal. Confirm the intended device with
+   `adb devices`; run `adb -s SERIAL install -r encore-android.apk`, replacing
+   `SERIAL` with the Portal's serial. `-r` replaces the matching app in place.
+   Do not clear data or uninstall if the command fails; record the error and stop.
+3. Open Encore. Confirm the new version, Home selection, saved settings and
+   pairing, then check Home Assistant reconnection and voice. Turn off USB
+   debugging when finished. Encore and Home Assistant do not run ADB commands.
+
+For a signed device check of the recovery UI, start from a build containing this
+change and request a higher signed release. Cancel at Android confirmation, then
+retry and confirm to see what the Portal actually returns when it blocks the
+install. Check the dialog and **APK update status**, confirm the installed
+version did not change, then separately verify the USB replacement and state
+retention. Record the activity result and Android verifier/session outcome
+separately; do not count a USB replacement as a successful OTA.
 
 ### Physical Tab test (separate approval)
 

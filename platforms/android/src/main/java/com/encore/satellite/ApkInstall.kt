@@ -1,5 +1,6 @@
 package com.encore.satellite
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -30,6 +31,21 @@ internal class ApkInstall(private val context: Context) {
         val next = JSONObject(release.toString()).put("phase", phase).put("status", status)
             .put("session", session).put("resume", resume)
         check(preferences.edit().putString("attempt", next.toString()).commit()) { "Could not retain install status" }
+    }
+
+    fun finishLocalPrompt(attempt: JSONObject, resultCode: Int): String? {
+        val resume = attempt.getBoolean("resume")
+        if (resultCode == Activity.RESULT_OK) {
+            record(attempt, "verifying", "Android reports success; waiting to verify the replacement APK", resume = resume)
+            return null
+        }
+        // EXTRA_RETURN_RESULT documents success and failure, but not a verifier
+        // reason. RESULT_CANCELED can also mean the installer returned no result.
+        val outcome = if (resultCode == Activity.RESULT_FIRST_USER) "Android reported that installation failed."
+            else "Android did not confirm installation."
+        record(attempt, if (resultCode == Activity.RESULT_CANCELED) "confirmation" else "failed",
+            "$outcome On Meta Portal, see the verified USB recovery guide if updates keep failing.", resume = resume)
+        return outcome
     }
 
     fun stage(release: JSONObject): Int {

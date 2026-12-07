@@ -8,9 +8,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.content.pm.SigningInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -189,14 +191,21 @@ class UpdateActivityTest {
     }
 
     @Suppress("DEPRECATION")
-    @Test @Config(sdk = [27]) fun confirmedUpdateGrantsOnlyItsApkAndCanBeRetriedAfterHandoff() {
+    @Test @Config(sdk = [27, 29]) fun confirmedUpdateGrantsOnlyItsApkAndHandlesInstallerResults() {
         val context = RuntimeEnvironment.getApplication()
         val pm = shadowOf(context.packageManager)
         val signature = Signature("abcd")
+        fun PackageInfo.setIdentity(revision: Int) {
+            versionCode = revision
+            signatures = arrayOf(signature)
+            if (Build.VERSION.SDK_INT >= 28) {
+                setLongVersionCode(revision.toLong())
+                signingInfo = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
+            }
+        }
         // Preserve the actual manifest provider when replacing the installed package's signing info.
         val installed = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS or PackageManager.GET_META_DATA).apply {
-            versionCode = 19
-            signatures = arrayOf(signature)
+            setIdentity(19)
         }
         pm.installPackage(installed)
         pm.setCanRequestPackageInstalls(true)
@@ -209,9 +218,8 @@ class UpdateActivityTest {
         val file = context.filesDir.resolve("updates/apks/$digest.apk").apply { parentFile!!.mkdirs(); writeBytes(bytes) }
         pm.setPackageArchiveInfo(file.absolutePath, PackageInfo().apply {
             packageName = context.packageName
-            versionCode = 23
+            setIdentity(23)
             versionName = "1.2.4"
-            signatures = arrayOf(signature)
             applicationInfo = ApplicationInfo().apply { metaData = Bundle().apply { putString("com.encore.core_version", "1.2.4") } }
         })
         val request = JSONObject().put("application_id", context.packageName).put("revision", 23).put("version", "1.2.4")
@@ -220,7 +228,7 @@ class UpdateActivityTest {
             .put("size", bytes.size).put("sha256", digest).put("expires", System.currentTimeMillis() / 1000 + 3600).toString()
         val preferences = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         preferences.edit().putString("pending", request).commit()
-        repeat(2) {
+        for (result in listOf(Activity.RESULT_CANCELED, Activity.RESULT_FIRST_USER, Activity.RESULT_OK)) {
             val controller = Robolectric.buildActivity(UpdateActivity::class.java).setup()
             val activity = shadowOf(controller.get())
             assertNull(activity.nextStartedActivity)
@@ -241,9 +249,38 @@ class UpdateActivityTest {
                 installer.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
             assertTrue(installer.getBooleanExtra(Intent.EXTRA_RETURN_RESULT, false))
             assertEquals(request, preferences.getString("pending", null))
-            activity.receiveResult(installer, Activity.RESULT_CANCELED, null)
+            activity.receiveResult(installer, result, null)
             ShadowLooper.idleMainLooper()
-            assertTrue(ApkInstall(context).attempt!!.getString("status").startsWith("Android installation cancelled"))
+            val install = ApkInstall(context)
+            assertFalse("A result alone must not prove replacement", install.installed(install.attempt!!))
+            if (result == Activity.RESULT_OK) {
+                assertTrue(install.attempt!!.getString("status").startsWith("Android reports success; waiting to verify"))
+            } else {
+                val outcome = if (result == Activity.RESULT_FIRST_USER) "Android reported that installation failed."
+                    else "Android did not confirm installation."
+                if (result == Activity.RESULT_FIRST_USER && Build.VERSION.SDK_INT == 29) {
+                    val before = ShadowAlertDialog.getLatestAlertDialog()
+                    controller.recreate()
+                    ShadowLooper.idleMainLooper()
+                    assertNotSame(before, ShadowAlertDialog.getLatestAlertDialog())
+                    assertNull(shadowOf(controller.get()).nextStartedActivity)
+                }
+                val recovery = ShadowAlertDialog.getLatestAlertDialog()
+                assertEquals("Encore update not completed", shadowOf(recovery).title)
+                assertTrue(shadowOf(recovery).message.toString().startsWith(outcome))
+                assertTrue(shadowOf(recovery).message.toString().contains("Do not uninstall Encore"))
+                assertTrue(install.attempt!!.getString("status").startsWith(outcome))
+                assertTrue(install.attempt!!.getString("status").contains("verified USB recovery"))
+                assertFalse(install.attempt!!.installBusy)
+                assertEquals("Failure or cancellation must leave the APK retryable", request, preferences.getString("pending", null))
+                assertNull("Recovery must not start another installer", activity.nextStartedActivity)
+                if (Build.VERSION.SDK_INT == 29) {
+                    capture(if (result == Activity.RESULT_FIRST_USER) "android-update-install-failed" else "android-update-install-unconfirmed")
+                }
+                recovery.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                ShadowLooper.idleMainLooper()
+            }
+            assertTrue(controller.get().isFinishing)
             controller.pause().stop().destroy()
         }
     }

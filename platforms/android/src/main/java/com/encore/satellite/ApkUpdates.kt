@@ -307,9 +307,14 @@ class UpdateActivity : Activity() {
     private val installer by lazy { ApkInstall(this) }
     private val preferences get() = installer.preferences
     private var prompt: String? = null
+    private var installOutcome: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.getString("installOutcome")?.let {
+            showInstallOutcome(it)
+            return
+        }
         prompt = savedInstanceState?.getString("prompt")
         if (prompt != null || savedInstanceState?.getBoolean("enrolling") == true) {
             enrolling = savedInstanceState?.getBoolean("enrolling") == true
@@ -435,24 +440,34 @@ class UpdateActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1 && enrolling) finishEnrollment()
         if (requestCode == 2) {
-            synchronized(ApkInstall.lock) {
+            val outcome = synchronized(ApkInstall.lock) {
                 val attempt = installer.attempt
-                if (attempt != null && prompt != null && attempt.optString("prompt") == prompt && attempt.optString("phase") == "prompt") {
-                    val resume = attempt.getBoolean("resume")
-                    when (resultCode) {
-                        RESULT_OK -> installer.record(attempt, "verifying", "Android reports success; waiting to verify the replacement APK", resume = resume)
-                        RESULT_CANCELED -> installer.record(attempt, "confirmation", "Android installation cancelled. $READY_TO_INSTALL", resume = resume)
-                        else -> installer.record(attempt, "failed", "Android could not install the update. $READY_TO_INSTALL", resume = resume)
-                    }
+                if (attempt == null || prompt == null || attempt.optString("prompt") != prompt || attempt.optString("phase") != "prompt") {
+                    return@synchronized null
                 }
+                installer.finishLocalPrompt(attempt, resultCode)
             }
-            finish()
+            if (outcome == null) {
+                finish()
+            } else {
+                showInstallOutcome(outcome)
+            }
         }
+    }
+
+    private fun showInstallOutcome(outcome: String) {
+        installOutcome = outcome
+        AlertDialog.Builder(this).setTitle("Encore update not completed")
+            .setMessage("$outcome\n\nTo retry, open Settings → Review downloaded update.\n\n" +
+                "For a verified USB update on Meta Portal, open github.com/farooqu/encore-satellite on a computer. " +
+                "See Meta Portal USB recovery in release/android-updates.md. Do not uninstall Encore.")
+            .setPositiveButton("Close") { _, _ -> finish() }.setOnCancelListener { finish() }.showInDisplay()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("prompt", prompt)
+        outState.putString("installOutcome", installOutcome)
         outState.putBoolean("enrolling", enrolling)
     }
 }
