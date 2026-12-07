@@ -15,6 +15,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.SensorEventBuilder
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowSensor
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -80,6 +83,32 @@ class LightSensorTest {
             val stopped = JSONObject(host.sample())
             assertEquals("Light sensor stopped", stopped.getString("problem"))
             assertFalse(stopped.has("lux"))
+        }
+    }
+
+    @Test fun unixTimestampsKeepTheirAgeAndRejectStaleOrFutureEvents() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sensor = ShadowSensor.newInstance(Sensor.TYPE_LIGHT)
+        shadowOf(context.getSystemService(SensorManager::class.java)).addSensor(sensor)
+        val wall = Instant.ofEpochSecond(1_796_588_772L)
+        SystemClock.sleep(60_000)
+        checkNotNull(LightSensorHost.create(context, Clock.fixed(wall, ZoneOffset.UTC))).use { host ->
+            fun send(offsetMs: Long) = host.onSensorChanged(SensorEventBuilder.newBuilder().setSensor(sensor)
+                .setTimestamp((wall.toEpochMilli() + offsetMs) * 1_000_000L).setValues(floatArrayOf(106f)).build())
+
+            send(-1_076)
+            val first = JSONObject(host.sample())
+            assertEquals(106.0, first.getDouble("lux"), 0.0)
+            assertEquals(1_076L, first.getLong("age_ms"))
+            SystemClock.sleep(2_000)
+            assertEquals(3_076L, JSONObject(host.sample()).getLong("age_ms"))
+
+            for (offset in listOf(-30_001L, 1L)) {
+                send(offset)
+                val invalid = JSONObject(host.sample())
+                assertEquals("Invalid light sample", invalid.getString("problem"))
+                assertFalse(invalid.has("lux"))
+            }
         }
     }
 }

@@ -10,17 +10,19 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import com.encore.engine.mobile.LightHost
 import org.json.JSONObject
+import java.time.Clock
 
 /** Low-rate, service-owned ALS. No audio focus, wake lock or dangerous permission. */
 class LightSensorHost private constructor(
     private val manager: SensorManager,
     private val sensor: Sensor,
+    private val wallClock: Clock,
 ) : LightHost, SensorEventListener, AutoCloseable {
     companion object {
-        fun create(context: Context): LightSensorHost? {
+        fun create(context: Context, wallClock: Clock = Clock.systemUTC()): LightSensorHost? {
             val manager = context.getSystemService(SensorManager::class.java) ?: return null
             val sensor = manager.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return null
-            return LightSensorHost(manager, sensor)
+            return LightSensorHost(manager, sensor, wallClock)
         }
     }
 
@@ -68,12 +70,21 @@ class LightSensorHost private constructor(
     @Synchronized override fun onSensorChanged(event: SensorEvent) {
         if (closed || event.sensor != sensor) return
         val value = event.values.firstOrNull()?.toDouble()
-        if (value == null || !value.isFinite() || value < 0 || event.timestamp <= 0) {
+        val now = SystemClock.elapsedRealtimeNanos()
+        val reportedAt = event.timestamp
+        val sampleAt = if (reportedAt > now) {
+            // Some HALs (including the Portal 2) send Unix time instead of
+            // elapsed time. Preserve the sample's age and use elapsed time
+            // after this conversion, even if the wall clock changes later.
+            val wallAgeMs = wallClock.millis() - reportedAt / 1_000_000L
+            if (wallAgeMs in 0..30_000) now - wallAgeMs * 1_000_000L else 0L
+        } else reportedAt
+        if (value == null || !value.isFinite() || value < 0 || sampleAt <= 0) {
             timestamp = 0
             problem = "Invalid light sample"
         } else {
             lux = value
-            timestamp = event.timestamp
+            timestamp = sampleAt
             problem = ""
         }
     }
