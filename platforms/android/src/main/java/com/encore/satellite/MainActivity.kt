@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                 onPairHomeAssistant = { service?.pairHomeAssistant() },
                 microphonePermissionGranted = microphonePermissionGranted,
                 dashboardAuth = dashboardAuth,
-                dashboardContent = setup?.let { step -> @Composable {
+                dashboardContent = setup?.let { step -> @Composable { openDashboardSetup ->
                     SatelliteSetup(step, displayedState, androidSetup,
                         onMicrophone = { requestMicrophone(false) },
                         onAppPermissions = if (microphoneNeedsSettings) {
@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
                         onMusicContinue = { saveSetupStage(if (bluetoothPending == true) SetupStage.BLUETOOTH else SetupStage.EXTRAS) },
                         onBluetooth = { bluetoothSetup.launch(Intent(this, BluetoothActivity::class.java)) },
                         onExtras = { saveSetupStage(SetupStage.EXTRAS) },
+                        onDashboards = openDashboardSetup,
                         onChooseHome = { openAndroidSettings(Settings.ACTION_HOME_SETTINGS) },
                         onRemoteInstalls = { startActivity(Intent(this, UpdateActivity::class.java).putExtra(UpdateActivity.REMOTE_SETTINGS, true)) },
                         onDone = { saveSetupStage(SetupStage.DONE) })

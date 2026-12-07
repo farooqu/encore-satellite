@@ -303,7 +303,11 @@ these devices, acoustic timings or model-backed enrollment/training.
    First-run setup then offers Sendspin music and, on supported hardware, the
    Bluetooth proxy. The proxy defaults On but needs local access
    and scan approval. Dashboard, Android Home and remote installs are optional.
-   Choose **Done** to use Encore without a dashboard; **Settings → Device setup**
+   On **Finish setup**, tap **Set up dashboards** to look for Home Assistant
+   servers advertised on the local network. Check the address before choosing a
+   server and signing in, or enter the address manually if discovery doesn't
+   find yours. Select the dashboard views you want and tap **Save**. Choose
+   **Done** to finish, with or without a dashboard. **Settings → Device setup**
    reopens the checklist.
 4. Tap the Encore display, then open **Settings → Dashboards**. Enter the Home
    Assistant server address (for example `https://home.example`) and tap **Choose dashboards**.

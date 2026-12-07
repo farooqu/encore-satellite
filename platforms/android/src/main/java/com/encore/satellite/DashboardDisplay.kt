@@ -240,14 +240,14 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
 }
 
 @Composable internal fun DashboardPicker(origin: String, initial: List<DashboardPage>, auth: DashboardAuth?,
-    close: () -> Unit, save: (List<DashboardPage>) -> Unit) {
+    close: () -> Unit, closeLabel: String = "Cancel", save: (List<DashboardPage>) -> Unit) {
     var selected by remember(origin) { mutableStateOf(initial) }
     var catalog by remember(origin) { mutableStateOf<List<DashboardPage>?>(null) }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("Choose dashboards", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = close) { Text("Cancel") }
+            TextButton(onClick = close) { Text(closeLabel) }
             TextButton(onClick = {
                 save(selected.map { page -> catalog?.find { it.path == page.path } ?: page })
             }, enabled = catalog != null) { Text("Save") }

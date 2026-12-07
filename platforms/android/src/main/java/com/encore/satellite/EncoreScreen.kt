@@ -66,7 +66,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     onPairHomeAssistant: () -> Unit = {},
     microphonePermissionGranted: Boolean = true,
     dashboardAuth: DashboardAuth? = null,
-    dashboardContent: (@Composable () -> Unit)? = null,
+    dashboardContent: (@Composable (openDashboardSetup: () -> Unit) -> Unit)? = null,
     onChooseHome: () -> Unit = {}, onNotificationSettings: () -> Unit = {}, onSetup: () -> Unit = {},
     onStopAlert: (Long) -> Unit = { onStop() }, onMusicRevoke: () -> Unit = {}) {
     val voiceVisible = state.interactionVisible || state.microphoneVisible
@@ -90,7 +90,9 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     val sheetVisible = ringing || (!legacyVisible && timersExpanded)
     val foregroundVisible = overlayVisible || sheetVisible || legacyVisible
     var settingsVisible by remember(foregroundVisible) { mutableStateOf(false) }
-    var pickerOrigin by remember(settingsVisible) { mutableStateOf<String?>(null) }
+    var dashboardSetupOpen by remember(dashboardContent != null) { mutableStateOf(false) }
+    val dashboardSetupVisible = dashboardSetupOpen && !foregroundVisible && !settingsVisible
+    var pickerOrigin by remember(settingsVisible, dashboardSetupOpen) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val displayPrefs = remember(context) { context.getSharedPreferences("dashboard-display", Context.MODE_PRIVATE) }
     var selection by remember(displayPrefs) {
@@ -119,7 +121,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Color(0xff152330))) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
             val landscape = maxWidth > maxHeight
-            val swipeEnabled = !settingsVisible && !foregroundVisible && !pendingWake
+            val displayCovered = settingsVisible || dashboardSetupVisible
+            val swipeEnabled = !displayCovered && !foregroundVisible && !pendingWake
             var dockTap by remember(swipeEnabled) { mutableIntStateOf(0) }
             LaunchedEffect(dockTap) {
                 if (dockTap != 0) {
@@ -143,14 +146,14 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                 }
             } else Modifier
             Box(Modifier.fillMaxSize().testTag("satellite-display").semantics {
-                if (settingsVisible) hideFromAccessibility()
+                if (displayCovered) hideFromAccessibility()
                 else if (swipeEnabled && dockTap == 0) {
                     customActions = listOf(CustomAccessibilityAction("Show satellite controls") { dockTap++; true })
                 }
-            }.focusProperties { canFocus = !settingsVisible }.then(revealDock)) {
+            }.focusProperties { canFocus = !displayCovered }.then(revealDock)) {
                 Box(Modifier.fillMaxSize().semantics { if (overlayVisible) hideFromAccessibility() }
                     .focusProperties { canFocus = !overlayVisible }) {
-                    if (dashboardContent != null) dashboardContent()
+                    if (dashboardContent != null) dashboardContent { dashboardSetupOpen = true }
                     else Dashboard(state, microphonePermissionGranted, onStart, onPairHomeAssistant,
                         dashboardAuth, settingsVisible || overlayVisible, displayOrigin, displayPages, swipeEnabled, reducedMotion,
                         nowPlaying = if (showMusic) ({ minimize ->
@@ -164,7 +167,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                             }
                         })
                 }
-                if (!settingsVisible && !sheetVisible && !overlayVisible && (legacyVisible || pendingWake || dockTap != 0)) {
+                if (!displayCovered && !sheetVisible && !overlayVisible && (legacyVisible || pendingWake || dockTap != 0)) {
                     val buttons: @Composable () -> Unit = {
                         val startMicrophone = state.running && !state.microphoneReady && !state.muted
                         val primaryAction = when {
@@ -249,6 +252,20 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                             displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) })
                     }
                 }
+            } else if (dashboardSetupVisible) {
+                val choosing = pickerOrigin
+                Surface(Modifier.fillMaxSize()) {
+                    if (choosing == null) DashboardServerSetup(displayOrigin, { pickerOrigin = it }, { dashboardSetupOpen = false })
+                    else {
+                        BackHandler(onBack = ::closePicker)
+                        DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
+                            dashboardAuth, ::closePicker, closeLabel = "Back") {
+                            saveDisplay(choosing, it)
+                            closePicker()
+                            dashboardSetupOpen = false
+                        }
+                    }
+                }
             } else if (pendingWake) {
                 VoiceWakeCue(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
                     .padding(bottom = if (landscape) 8.dp else 82.dp))
@@ -265,13 +282,14 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             if (ringing) {
                 MuteButton(state, onMuted, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp))
             }
-            if (!settingsVisible && !overlayVisible && state.problem.isNotEmpty()) {
+            if (!displayCovered && !overlayVisible && state.problem.isNotEmpty()) {
                 SatelliteNotice(state.problem, onDismiss, Modifier.align(Alignment.TopCenter).statusBarsPadding()
                     .padding(start = 20.dp, end = if (ringing) 84.dp else 20.dp, top = 4.dp, bottom = 4.dp))
             }
         }
         dashboardAuth?.attempt?.let { attempt ->
-            if (attempt.origin == (pickerOrigin ?: displayOrigin)) DashboardEnrollmentDialog(state.name, attempt.origin, attempt.qr,
+            val authOrigin = if (dashboardSetupOpen) pickerOrigin.takeIf { dashboardSetupVisible } else pickerOrigin ?: displayOrigin
+            if (attempt.origin == authOrigin) DashboardEnrollmentDialog(state.name, attempt.origin, attempt.qr,
                 attempt.candidate?.name(), attempt.error, onCancel = dashboardAuth::cancel,
                 onAccept = { dashboardAuth.accept(attempt) }, onRetry = { dashboardAuth.start(attempt.origin) })
             else if (state.running) LaunchedEffect(attempt) { dashboardAuth.cancel() }
