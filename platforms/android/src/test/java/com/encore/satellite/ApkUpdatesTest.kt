@@ -31,6 +31,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowLooper
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -38,7 +39,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Real coroutine/lifecycle code, with only the native JNI boundary shadowed. */
+/** Real coroutine/lifecycle code, with native fetch and Android package parsing simulated. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [27], instrumentedPackages = ["com.encore.engine.mobile"],
     shadows = [UpdateMobileShadow::class, UpdateRuntimeShadow::class, UpdateFetchShadow::class])
@@ -46,7 +47,13 @@ class ApkUpdatesTest {
     @Test fun stoppedWorkerRejectsLateResultsAndCanRestart() = exerciseStop(false)
     @Test fun parentCancellationClosesSynchronousFetchAndRejectsLateResults() = exerciseStop(true)
 
-    @Test @Config(sdk = [29, 34]) fun commitsOnlyEligibleExplicitInstallsAndTracksAndroidResults() {
+    @Test @Config(sdk = [29, 34]) fun commitsOnlyEligibleExplicitInstallsAndTracksAndroidResults() = exerciseInstall()
+
+    @Test @Config(sdk = [32], shadows = [LegacyArchivePackageManager::class])
+    fun verifiesUpdatesWhenAndroidNeedsTheLegacyArchiveFlag() = exerciseInstall()
+
+    @Suppress("DEPRECATION")
+    private fun exerciseInstall() {
         val context = RuntimeEnvironment.getApplication()
         val pm = shadowOf(context.packageManager)
         val sessions = context.packageManager.packageInstaller
@@ -67,6 +74,8 @@ class ApkUpdatesTest {
             packageName = context.packageName
             setLongVersionCode(23)
             versionName = "1.2.4"
+            // A legacy signature must not substitute for the current signer on modern Android.
+            signatures = arrayOf(signature)
             signingInfo = signing(signature)
             applicationInfo = ApplicationInfo().apply { metaData = Bundle().apply { putString("com.encore.core_version", "1.2.4") } }
         }
@@ -145,6 +154,12 @@ class ApkUpdatesTest {
             request()
             awaitStatus("Update unavailable: APK signer mismatch")
             assertTrue(sessions.mySessions.isEmpty())
+
+            archive.signingInfo = null
+            request()
+            awaitStatus("Update unavailable: APK signing certificates unavailable")
+            assertTrue(sessions.mySessions.isEmpty())
+
             archive.signingInfo = signing(signature)
             pm.setPackageArchiveInfo(file.absolutePath, archive)
             request()
@@ -257,6 +272,16 @@ class ApkUpdatesTest {
             parent.cancel()
         }
     }
+}
+
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class LegacyArchivePackageManager : ShadowApplicationPackageManager() {
+    @Implementation @Suppress("DEPRECATION")
+    override fun getPackageArchiveInfo(path: String, flags: Int): PackageInfo? =
+        super.getPackageArchiveInfo(path, flags)?.also {
+            // Android 9/10 only collect archive certificates when GET_SIGNATURES is set.
+            if (flags and PackageManager.GET_SIGNATURES == 0) it.signingInfo = null
+        }
 }
 
 class UpdateAttempt {

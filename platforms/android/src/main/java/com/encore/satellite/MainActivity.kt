@@ -142,11 +142,15 @@ class MainActivity : ComponentActivity() {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.isSuccess
         val intent = Intent(action, data).apply { if (extras != null) putExtras(extras) }
-        if (open(intent)) return
-        if (action == Settings.ACTION_HOME_SETTINGS && open(Intent(Settings.ACTION_SETTINGS))) {
+        val choosingHome = action == Settings.ACTION_HOME_SETTINGS
+        // The dedicated Home shortcut can return to the current launcher instead of showing a picker.
+        val openSettingsFirst = choosingHome && androidSetup.home == true
+        if (!openSettingsFirst && open(intent)) return
+        if (choosingHome && open(Intent(Settings.ACTION_SETTINGS))) {
             Toast.makeText(this, "In Android Settings, look for Apps → Default apps → Home app.", Toast.LENGTH_LONG).show()
             return
         }
+        if (openSettingsFirst && open(intent)) return
         Toast.makeText(this, "Android settings are unavailable on this device", Toast.LENGTH_LONG).show()
     }
 
@@ -161,14 +165,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshAndroidSetup() {
-        val home = runCatching {
-            if (Build.VERSION.SDK_INT >= 29) {
-                getSystemService(RoleManager::class.java)?.takeIf { it.isRoleAvailable(RoleManager.ROLE_HOME) }
-                    ?.isRoleHeld(RoleManager.ROLE_HOME)
-            } else {
-                packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
-                    ?.activityInfo?.takeUnless { it.packageName == "android" }?.let { it.packageName == packageName }
-            }
+        val homeRole = if (Build.VERSION.SDK_INT >= 29) runCatching {
+            getSystemService(RoleManager::class.java)?.takeIf { it.isRoleAvailable(RoleManager.ROLE_HOME) }
+                ?.isRoleHeld(RoleManager.ROLE_HOME)
+        }.getOrNull() else null
+        val home = homeRole ?: runCatching {
+            packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.takeUnless { it.packageName == "android" }?.let { it.packageName == packageName }
         }.getOrNull()
         val installer = ApkInstall(this)
         val notificationsAllowed = (Build.VERSION.SDK_INT < 33 ||

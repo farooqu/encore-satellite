@@ -401,12 +401,12 @@ launcher. The dashboard is fullscreen and keeps the screen awake while visible;
 swipe in from a system-bar edge to reveal Android's controls. Encore doesn't
 replace the lock screen or provide an app drawer.
 
-To switch back, open Encore's gear → **Choose Home app** and select the previous
-launcher. If there is an active voice turn, tap **Stop** first. **Open Android
-settings** also gives you a way out; look for **Apps → Default apps → Home app**
-(wording varies by Android build). If the dedicated Home settings page is missing,
-Encore opens general Android settings instead. If you can't use Encore's gear,
-try revealing the system bars and entering Settings from Quick Settings.
+To switch back, open Encore's gear → **Choose Home app**. When Encore is already
+Home, this opens general Android Settings instead of relying on the dedicated Home
+shortcut. Look for **Apps → Default apps → Home app** and pick your previous
+launcher (wording varies by Android build). If there is an active voice turn, tap
+**Stop** first. If you can't use Encore's gear, try revealing the system bars and
+entering Settings from Quick Settings, where available.
 
 - **Reboot and unlock:** Android should open the selected Home app after unlock.
   Encore doesn't launch itself at boot or before unlock. Normal microphone

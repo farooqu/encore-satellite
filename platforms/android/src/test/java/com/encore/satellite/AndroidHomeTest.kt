@@ -109,9 +109,11 @@ class AndroidHomeTest {
         assertTrue(candidates(Intent.CATEGORY_LAUNCHER, PackageManager.MATCH_DEFAULT_ONLY).isEmpty())
     }
 
-    @Test fun setupRechecksHomeAfterAndroidSettingsAndRetainsChecklist() {
+    @Test @Config(sdk = [29]) fun setupRechecksHomeAfterAndroidSettingsAndRetainsChecklist() {
         val app = RuntimeEnvironment.getApplication()
         val android = shadowOf(app)
+        val previousHome = "com.android.launcher"
+        ShadowRoleManager.addRoleHolder(RoleManager.ROLE_HOME, previousHome, Process.myUserHandle())
         android.declareComponentUnbindable(ComponentName(app, EncoreService::class.java))
         android.setUnbindServiceCallsOnServiceDisconnected(false)
         app.getSharedPreferences("setup", Context.MODE_PRIVATE).edit().putString("stage", SetupStage.EXTRAS.name).commit()
@@ -121,10 +123,13 @@ class AndroidHomeTest {
             compose.onNodeWithText("Choose Home app").performScrollTo().performClick()
             assertEquals(Settings.ACTION_HOME_SETTINGS, android.nextStartedActivity.action)
             scenario.moveToState(Lifecycle.State.STARTED)
+            ShadowRoleManager.removeRoleHolder(RoleManager.ROLE_HOME, previousHome, Process.myUserHandle())
             ShadowRoleManager.addRoleHolder(RoleManager.ROLE_HOME, app.packageName, Process.myUserHandle())
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.onNodeWithText("Finish setup").performScrollTo().assertIsDisplayed()
             selected.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Choose Home app").performScrollTo().performClick()
+            assertEquals(Settings.ACTION_SETTINGS, android.nextStartedActivity.action)
         }
     }
 
@@ -151,6 +156,7 @@ class AndroidHomeTest {
     @Test fun settingsLinksDirectlyToHomeAndNotificationControls() {
         val app = RuntimeEnvironment.getApplication()
         val android = shadowOf(app)
+        ShadowRoleManager.addRoleHolder(RoleManager.ROLE_HOME, "com.android.launcher", Process.myUserHandle())
         android.declareComponentUnbindable(ComponentName(app, EncoreService::class.java))
         android.setUnbindServiceCallsOnServiceDisconnected(false)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -170,13 +176,12 @@ class AndroidHomeTest {
                 RoborazziOptions(taskType = RoborazziTaskType.Record))
 
             choose.performTouchInput { click() }
-            compose.onNodeWithTag("settings-screen").assertDoesNotExist()
+            compose.onNodeWithTag("settings-screen").assertExists()
             compose.runOnIdle {
                 val intent = android.nextStartedActivity
                 assertEquals(Settings.ACTION_HOME_SETTINGS, intent.action)
                 assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
             }
-            openSettings()
             notificationSettings.performTouchInput { click() }
             compose.runOnIdle {
                 val intent = android.nextStartedActivity

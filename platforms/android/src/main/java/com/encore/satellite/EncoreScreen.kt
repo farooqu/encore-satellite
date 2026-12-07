@@ -582,7 +582,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
             Column {
                 Text("Device", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 SettingsAction("Device setup", onClick = onSetup)
-                SettingsAction("Choose Home app", "Set which app opens when you press Home.") { close(); onChooseHome() }
+                SettingsAction("Choose Home app", "Set which app opens when you press Home.", onClick = onChooseHome)
                 SettingsAction("Manage notifications") { close(); onNotificationSettings() }
                 SettingsAction("Bluetooth proxy", onClick = onBluetooth)
             }

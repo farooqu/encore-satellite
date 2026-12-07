@@ -248,7 +248,9 @@ internal fun revision(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28
 @Suppress("DEPRECATION")
 private fun certificates(info: PackageInfo): Set<String> {
     val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
-    return checkNotNull(signatures).map { signature -> MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+    return checkNotNull(signatures) { "APK signing certificates unavailable" }.map { signature ->
+        MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+    }.toSet()
 }
 
 internal fun validateAPK(context: Context, release: JSONObject) {
@@ -259,7 +261,10 @@ internal fun validateAPK(context: Context, release: JSONObject) {
     file.inputStream().use { input -> val buffer = ByteArray(65536); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
     check(digest.digest().joinToString("") { "%02x".format(it) } == release.getString("sha256")) { "APK digest changed" }
     val pm = context.packageManager
-    val archive = checkNotNull(pm.getPackageArchiveInfo(file.absolutePath, signingFlags() or PackageManager.GET_META_DATA)) { "Invalid APK" }
+    // Older Android archive parsers need GET_SIGNATURES to collect certificates even when reading SigningInfo.
+    @Suppress("DEPRECATION")
+    val archiveFlags = signingFlags() or PackageManager.GET_SIGNATURES or PackageManager.GET_META_DATA
+    val archive = checkNotNull(pm.getPackageArchiveInfo(file.absolutePath, archiveFlags)) { "Invalid APK" }
     val installed = pm.getPackageInfo(context.packageName, signingFlags())
     check(archive.packageName == context.packageName && archive.packageName == release.getString("application_id")) { "Wrong application" }
     check(revision(archive) == release.getLong("revision") && revision(archive) > revision(installed)) { "Not a newer package revision" }
