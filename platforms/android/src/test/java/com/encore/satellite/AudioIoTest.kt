@@ -34,28 +34,47 @@ class AudioIoTest {
     @Test @Config(shadows = [PositionedAudioTrack::class])
     fun responseEnvelopeFollowsPlaybackPositionNotWriteArrivalAndClearsOnFlush() {
         val audio = AudioIo(RuntimeEnvironment.getApplication())
-        fun block(sample: Int) = ByteArray(640) { if (it % 2 == 0) sample.toByte() else (sample shr 8).toByte() }
+        fun block(sample: Int, frames: Int = 960) = ByteArray(frames * 2) {
+            if (it % 2 == 0) sample.toByte() else (sample shr 8).toByte()
+        }
+        val writes = mutableListOf<Pair<Int, ByteArray>>()
+        val listener = ShadowAudioTrack.OnAudioDataWrittenListener { _, bytes, format ->
+            writes.add(format.sampleRate to bytes)
+        }
+        ShadowAudioTrack.addAudioDataListener(listener)
         PositionedAudioTrack.head = 0
         try {
+            assertTrue(audio.supportsVoice48k())
             assertNull(audio.playbackLevel())
-            assertTrue(audio.writeVoice(block(8000) + block(0) + block(-2000), 0))
+            val reply = block(8000) + block(0) + block(-2000)
+            assertTrue(audio.writeVoice(reply, 48000, 0))
+            assertEquals(48000, writes.single().first)
+            assertArrayEquals(reply, writes.single().second)
             assertEquals(.8f, audio.playbackLevel()!!, .001f)
-            PositionedAudioTrack.head = 319
+            PositionedAudioTrack.head = 959
             assertEquals(.8f, audio.playbackLevel()!!, .001f)
-            PositionedAudioTrack.head = 320
-            assertEquals("Queued later audio replaced a silent playback span", 0f, audio.playbackLevel()!!, .001f)
-            PositionedAudioTrack.head = 640
-            assertEquals(.2f, audio.playbackLevel()!!, .001f)
             PositionedAudioTrack.head = 960
+            assertEquals(0f, audio.playbackLevel()!!, .001f)
+            PositionedAudioTrack.head = 1920
+            assertEquals(.2f, audio.playbackLevel()!!, .001f)
+            PositionedAudioTrack.head = 2880
             assertNull("Exhausted playback retained an amplitude", audio.playbackLevel())
-            audio.flushVoice(1)
-            PositionedAudioTrack.head = 0
-            assertNull(audio.playbackLevel())
-            assertFalse(audio.writeVoice(block(9000), 0))
-            assertNull("Stale epoch repopulated the response envelope", audio.playbackLevel())
-            assertTrue(audio.writeVoice(block(1000), 1))
+
+            assertTrue(audio.drainVoice(0))
+            assertTrue(audio.writeVoice(block(1000, 320), 16000, 0)) // Local announcements can follow a drained reply.
+            assertEquals(16000, writes.last().first)
+            PositionedAudioTrack.head = 0 // The replacement track starts at frame zero.
             assertEquals(.1f, audio.playbackLevel()!!, .001f)
-        } finally { audio.release() }
+            audio.flushVoice(1)
+            assertNull(audio.playbackLevel())
+            assertFalse(audio.writeVoice(block(9000), 48000, 0))
+            assertNull("Stale epoch repopulated the response envelope", audio.playbackLevel())
+            assertTrue(audio.writeVoice(block(-2000), 48000, 1))
+            assertEquals(.2f, audio.playbackLevel()!!, .001f)
+        } finally {
+            audio.release()
+            ShadowAudioTrack.removeAudioDataListener(listener)
+        }
     }
 
     @Test fun defaultCaptureFailsClosedWithoutTheAndroidNativeLibrary() {

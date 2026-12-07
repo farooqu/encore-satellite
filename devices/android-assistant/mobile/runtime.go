@@ -24,7 +24,8 @@ import (
 const Port = 6055
 
 type Audio interface {
-	WriteVoice(pcm []byte, epoch int64) bool
+	SupportsVoice48k() bool
+	WriteVoice(pcm []byte, rate int32, epoch int64) bool
 	DrainVoice(epoch int64) bool
 	FlushVoice(epoch int64)
 }

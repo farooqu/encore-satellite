@@ -30,6 +30,31 @@ class VoiceReferenceTest {
         assertArrayEquals(pcm(0, -812, 47, 0), block.copyOf(8))
     }
 
+    @Test fun widebandRenderUsesTheTrackClockAndKeepsOnlyPresentedPcmAcrossRateChange() {
+        reference.startTrack(48000)
+        // Leave 80 ms between two observations so a 16 kHz interpretation of
+        // the native frame delta would look like a clock discontinuity.
+        val lead = ByteArray(3840 * 2)
+        reference.accepted(lead, 0, lead.size)
+        reference.observe(3, at(-1279), 7, 0, null)
+        // Two partial writes split a decimation window. Only five of the
+        // six accepted frames have been presented when playback is stopped.
+        val reply = pcm(900, -300, 600, -2100, 600, 12000)
+        reference.accepted(reply, 0, 4)
+        reference.accepted(reply, 4, 8)
+        reference.observe(3845, at(60), 7, 0, 3846L to at(2))
+        assertTrue(reference.render(at(0), block))
+        assertArrayEquals(pcm(400, -500, 0), block.copyOf(6))
+        reference.flush(at(61))
+
+        reference.startTrack(16000)
+        reference.accepted(pcm(257, -1500), 0, 4)
+        reference.observe(2, at(82), 7, 0, 2L to at(82))
+        assertTrue(reference.render(at(0), block))
+        assertArrayEquals(pcm(400, -500, 0), block.copyOf(6))
+        assertArrayEquals(pcm(0, 257, -1500, 0), block.copyOfRange(158, 166))
+    }
+
     @Test fun routeAndUnderrunChangesDoNotReuseAnOldClock() {
         val pcm = pcm(*(IntArray(640) { 1000 + it }))
         reference.accepted(pcm, 0, pcm.size)

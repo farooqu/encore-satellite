@@ -33,7 +33,8 @@ import (
 
 // Audio is the native in-process JNI boundary. No dashboard JS bridge exists.
 type Audio interface {
-	WriteVoice(pcm []byte, epoch int64) bool
+	SupportsVoice48k() bool
+	WriteVoice(pcm []byte, rate int32, epoch int64) bool
 	DrainVoice(epoch int64) bool
 	FlushVoice(epoch int64)
 }

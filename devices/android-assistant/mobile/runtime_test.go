@@ -27,15 +27,29 @@ func (s presentationSignal) Changed(snapshot string) {
 	}
 }
 
-type testAudio struct{}
+type testAudio struct{ rates chan int32 }
 
-func (testAudio) WriteVoice([]byte, int64) bool { return true }
-func (testAudio) DrainVoice(int64) bool         { return true }
-func (testAudio) FlushVoice(int64)              {}
+func (a testAudio) SupportsVoice48k() bool { return a.rates != nil }
+func (a testAudio) WriteVoice(_ []byte, rate int32, _ int64) bool {
+	select {
+	case a.rates <- rate:
+		return true
+	default:
+		return a.rates == nil
+	}
+}
+func (testAudio) DrainVoice(int64) bool { return true }
+func (testAudio) FlushVoice(int64)      {}
 
 func TestPersonalMicTrustedPeerAndVoice(t *testing.T) {
+	t.Run("negotiated", func(t *testing.T) { testPersonalMicVoice(t, 48000) })
+	t.Run("legacy", func(t *testing.T) { testPersonalMicVoice(t, 16000) })
+}
+
+func testPersonalMicVoice(t *testing.T, rate int32) {
 	dir := t.TempDir()
-	r, err := Open(dir, testAudio{})
+	rates := make(chan int32, 1)
+	r, err := Open(dir, testAudio{rates: rates})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +93,8 @@ func TestPersonalMicTrustedPeerAndVoice(t *testing.T) {
 	}
 	var hello struct {
 		Protocol        int    `json:"protocol"`
+		SampleRate      int    `json:"sample_rate"`
+		OutputRates     []int  `json:"output_sample_rates"`
 		MAC             string `json:"mac"`
 		WakeFormat      string `json:"wake_format"`
 		Monitor         bool   `json:"monitor"`
@@ -88,7 +104,8 @@ func TestPersonalMicTrustedPeerAndVoice(t *testing.T) {
 		ReplyChunks     bool   `json:"reply_chunks"`
 		TimerNames      bool   `json:"timer_names"`
 	}
-	if err := json.Unmarshal(receive(1), &hello); err != nil || hello.Protocol != 2 || hello.MAC != r.MAC() || hello.WakeFormat != "mixednet" ||
+	if err := json.Unmarshal(receive(1), &hello); err != nil || hello.Protocol != 3 || hello.SampleRate != 16000 ||
+		!slices.Equal(hello.OutputRates, []int{16000, 48000}) || hello.MAC != r.MAC() || hello.WakeFormat != "mixednet" ||
 		hello.Monitor || hello.MonitorAEC || hello.Intercom || !hello.EarlyTranscript || !hello.ReplyChunks || !hello.TimerNames {
 		t.Fatalf("wrong advertised capabilities: %+v (%v)", hello, err)
 	}
@@ -106,6 +123,9 @@ func TestPersonalMicTrustedPeerAndVoice(t *testing.T) {
 		if _, err := peer.Write(append(frame, payload...)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if rate == 48000 { // Incubator 0.3.2 never sends CONFIG, even on this host.
+		send(0x15, []byte(`{"output_sample_rate":48000}`))
 	}
 	// The next frame must be the model ACK, not a reply to the unsolicited intercom request.
 	send(0x14, []byte(`{"active":true,"intercom":true,"request_id":17}`))
@@ -235,6 +255,18 @@ func TestPersonalMicTrustedPeerAndVoice(t *testing.T) {
 	}
 	if got := receive(3); !bytes.Equal(got, pcm) {
 		t.Fatalf("wrong PCM: %x, want %x", got, pcm)
+	}
+	send(0x12, []byte(`{"type":"listening"}`))
+	send(0x10, []byte{1, 0, 2, 0})
+	send(0x11, nil)
+	receive(0x06)
+	select {
+	case got := <-rates:
+		if got != rate {
+			t.Fatalf("Assistant playback rate: got %d, want %d", got, rate)
+		}
+	default:
+		t.Fatal("reply drained without reaching Assistant playback")
 	}
 	r.Close()
 	if err := json.Unmarshal([]byte(r.Snapshot(true)), &snapshot); err != nil || snapshot.Connected || snapshot.TalkReady || !snapshot.Muted {

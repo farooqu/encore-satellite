@@ -13,9 +13,10 @@ import (
 
 type output struct{}
 
-func (output) WriteVoice([]byte, int64) bool { return true }
-func (output) DrainVoice(int64) bool         { return true }
-func (output) FlushVoice(int64)              {}
+func (output) SupportsVoice48k() bool               { return false }
+func (output) WriteVoice([]byte, int32, int64) bool { return true }
+func (output) DrainVoice(int64) bool                { return true }
+func (output) FlushVoice(int64)                     {}
 
 func TestUnpairedIdentityAndPrivacySurviveReopen(t *testing.T) {
 	directory := t.TempDir()

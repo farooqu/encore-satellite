@@ -13,9 +13,10 @@ import (
 
 type silentOutput struct{}
 
-func (silentOutput) WriteVoice([]byte, int64) bool { return true }
-func (silentOutput) DrainVoice(int64) bool         { return true }
-func (silentOutput) FlushVoice(int64)              {}
+func (silentOutput) SupportsVoice48k() bool               { return false }
+func (silentOutput) WriteVoice([]byte, int32, int64) bool { return true }
+func (silentOutput) DrainVoice(int64) bool                { return true }
+func (silentOutput) FlushVoice(int64)                     {}
 
 func TestMicrophoneMuteSensor(t *testing.T) {
 	dir := t.TempDir()

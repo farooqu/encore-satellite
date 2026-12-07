@@ -6,12 +6,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"sync/atomic"
+
+	"github.com/farooqu/encore-satellite/core/audio"
 )
 
 // Speaker is implemented by Android AudioTrack. Epoch fencing prevents a write
 // already crossing JNI from resuming after a concurrent stop or privacy action.
 type Speaker interface {
-	WriteVoice(pcm []byte, epoch int64) bool
+	SupportsVoice48k() bool
+	WriteVoice(pcm []byte, rate int32, epoch int64) bool
 	DrainVoice(epoch int64) bool
 	FlushVoice(epoch int64)
 }
@@ -21,9 +24,25 @@ type Playback struct {
 	epoch   atomic.Int64
 }
 
-func NewPlayback(s Speaker) *Playback { return &Playback{speaker: s} }
+type playback48k struct{ *Playback }
+
+func NewPlayback(s Speaker) audio.Playback {
+	p := &Playback{speaker: s}
+	if s.SupportsVoice48k() {
+		return playback48k{p}
+	}
+	return p
+}
+
+func (p playback48k) Write48k(ctx context.Context, samples []int16) error {
+	return p.write(ctx, samples, 48000)
+}
 
 func (p *Playback) Write(ctx context.Context, samples []int16) error {
+	return p.write(ctx, samples, audio.SampleRate)
+}
+
+func (p *Playback) write(ctx context.Context, samples []int16, rate int32) error {
 	// Bind the epoch before checking cancellation so a concurrent cancel+Flush
 	// cannot admit old work with the new epoch at the native equality fence.
 	epoch := p.epoch.Load()
@@ -34,7 +53,7 @@ func (p *Playback) Write(ctx context.Context, samples []int16) error {
 	for i, v := range samples {
 		binary.LittleEndian.PutUint16(pcm[2*i:], uint16(v))
 	}
-	if !p.speaker.WriteVoice(pcm, epoch) {
+	if !p.speaker.WriteVoice(pcm, rate, epoch) {
 		return errors.New("android: voice write stopped")
 	}
 	return ctx.Err()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/farooqu/encore-satellite/core/audio"
 	"github.com/farooqu/encore-satellite/platforms/android"
 )
 
@@ -31,7 +32,9 @@ type fencedSpeaker struct {
 	epoch       int64
 	beforeFence func()
 	pcm         []byte
+	rate        int32
 	drains      int
+	wideband    bool
 }
 
 func (s *fencedSpeaker) admit(epoch int64) bool {
@@ -42,10 +45,13 @@ func (s *fencedSpeaker) admit(epoch int64) bool {
 	return epoch == s.epoch
 }
 
-func (s *fencedSpeaker) WriteVoice(pcm []byte, epoch int64) bool {
+func (s *fencedSpeaker) SupportsVoice48k() bool { return s.wideband }
+
+func (s *fencedSpeaker) WriteVoice(pcm []byte, rate int32, epoch int64) bool {
 	if !s.admit(epoch) {
 		return false
 	}
+	s.rate = rate
 	s.pcm = append(s.pcm, pcm...)
 	return true
 }
@@ -61,11 +67,19 @@ func (s *fencedSpeaker) DrainVoice(epoch int64) bool {
 func (s *fencedSpeaker) FlushVoice(epoch int64) { s.epoch = epoch }
 
 func TestPlaybackCancelAndFlushAdmission(t *testing.T) {
-	for _, operation := range []string{"write", "drain"} {
+	for _, operation := range []string{"write", "write48k", "drain"} {
 		for _, stopAt := range []string{"before call", "cancellation admission", "native admission"} {
 			t.Run(operation+"/"+stopAt, func(t *testing.T) {
-				s := &fencedSpeaker{}
+				s := &fencedSpeaker{wideband: operation == "write48k"}
 				p := android.NewPlayback(s)
+				wide, ok := p.(audio.Playback48k)
+				if ok != s.wideband {
+					t.Fatalf("wideband playback: got %t, want %t", ok, s.wideband)
+				}
+				write, rate := p.Write, int32(16000)
+				if ok {
+					write, rate = wide.Write48k, 48000
+				}
 				parent, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				ctx := &admissionContext{Context: parent}
@@ -84,10 +98,10 @@ func TestPlaybackCancelAndFlushAdmission(t *testing.T) {
 					s.beforeFence = stop
 				}
 				var err error
-				if operation == "write" {
-					err = p.Write(ctx, []int16{17, -83})
-				} else {
+				if operation == "drain" {
 					err = p.Drain(ctx)
+				} else {
+					err = write(ctx, []int16{17, -83})
 				}
 				if err == nil {
 					t.Fatal("cancelled operation succeeded")
@@ -101,14 +115,14 @@ func TestPlaybackCancelAndFlushAdmission(t *testing.T) {
 
 				// A fresh operation must use the new epoch, not remain
 				// permanently fenced out after the stop.
-				if err := p.Write(context.Background(), []int16{1234, -2345}); err != nil {
+				if err := write(context.Background(), []int16{1234, -2345}); err != nil {
 					t.Fatalf("fresh write: %v", err)
 				}
 				if err := p.Drain(context.Background()); err != nil {
 					t.Fatalf("fresh drain: %v", err)
 				}
-				if !bytes.Equal(s.pcm, []byte{0xd2, 0x04, 0xd7, 0xf6}) || s.drains != 1 {
-					t.Fatalf("fresh playback: pcm=%v drains=%d", s.pcm, s.drains)
+				if !bytes.Equal(s.pcm, []byte{0xd2, 0x04, 0xd7, 0xf6}) || s.rate != rate || s.drains != 1 {
+					t.Fatalf("fresh playback: pcm=%v rate=%d drains=%d", s.pcm, s.rate, s.drains)
 				}
 			})
 		}

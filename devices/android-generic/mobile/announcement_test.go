@@ -99,7 +99,12 @@ type announcementOutput struct {
 	draining, complete, flushed chan struct{}
 }
 
-func (o *announcementOutput) WriteVoice(pcm []byte, _ int64) bool {
+func (o *announcementOutput) SupportsVoice48k() bool { return true }
+
+func (o *announcementOutput) WriteVoice(pcm []byte, rate int32, _ int64) bool {
+	if rate != 16000 { // Local ESPHome announcements must stay at 16 kHz even on a wideband host.
+		return false
+	}
 	o.pcm <- string(pcm)
 	return true
 }

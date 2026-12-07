@@ -15,6 +15,10 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 )
 
+type wideOutput struct{ silentOutput }
+
+func (wideOutput) SupportsVoice48k() bool { return true }
+
 func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 	dir := t.TempDir()
 	b, err := json.Marshal(settings{MAC: "02:11:22:ab:cd:ef", Key: (esphome.PSK{7, 42}).String()})
@@ -24,7 +28,7 @@ func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "encore.json"), b, 0600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Open(dir, silentOutput{})
+	r, err := Open(dir, wideOutput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +65,10 @@ func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 		hello["monitor"] != true || hello["monitor_result"] != true {
 		t.Fatalf("missing local wake/stop, listen or monitor capability: %v", hello)
 	}
-	if hello["protocol"] != float64(2) || hello["early_transcript"] != true || hello["reply_chunks"] != true || hello["timer_names"] != true {
-		t.Fatalf("missing display capability or changed protocol: %v", hello)
+	rates, _ := hello["output_sample_rates"].([]any)
+	if hello["protocol"] != float64(3) || hello["sample_rate"] != float64(16000) || !slices.Equal(rates, []any{float64(16000), float64(48000)}) ||
+		hello["early_transcript"] != true || hello["reply_chunks"] != true || hello["timer_names"] != true {
+		t.Fatalf("missing display capability or wrong audio formats: %v", hello)
 	}
 	for _, flag := range []string{"aec", "monitor_aec", "intercom"} {
 		if hello[flag] != true {

@@ -113,8 +113,10 @@ and need device testing.
 
 ### Native display events
 
-Personal Mic keeps native protocol 2 and advertises `early_transcript`,
-`reply_chunks`, and `timer_names` in HELLO. The [fork’s protocol at `9a1bcf5`](https://github.com/farooqu/voice-incubator/blob/9a1bcf59060c315e2d3c2cccc3893daf493bb483/voice_incubator/protocol.py)
+Personal Mic advertises `early_transcript`, `reply_chunks`, and `timer_names`
+in HELLO. It can play replies at 48 kHz with Voice Incubator 0.3.5 or newer if
+Android can open a 48 kHz voice track. Otherwise, playback stays at 16 kHz.
+Capture and software echo cancellation stay at 16 kHz. The [fork’s protocol at `9a1bcf5`](https://github.com/farooqu/voice-incubator/blob/9a1bcf59060c315e2d3c2cccc3893daf493bb483/voice_incubator/protocol.py)
 allows an early Heard line and incremental, best-effort reply text. The final
 recognition result replaces the early line. Reply text appends to the one
 `responding` event and may remain a prefix at hangup; neither display event

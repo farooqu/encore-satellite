@@ -232,18 +232,46 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         recorder = null
     }
 
-    override fun writeVoice(pcm: ByteArray, epoch: Long): Boolean {
+    override fun supportsVoice48k(): Boolean = openTrack(48000)?.let {
+        it.release()
+        true
+    } ?: false
+
+    private fun openTrack(rate: Int): AudioTrack? {
+        val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minimum <= 0) return null
+        return try {
+            AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(format(AudioFormat.CHANNEL_OUT_MONO, rate))
+                .setBufferSizeInBytes(maxOf(rate * 2 / 5, minimum)) // At least 200 ms at either rate.
+                .setTransferMode(AudioTrack.MODE_STREAM).build().let {
+                    if (it.state == AudioTrack.STATE_INITIALIZED && it.sampleRate == rate) it
+                    else { it.release(); null }
+                }
+        } catch (error: RuntimeException) {
+            Log.w("EncoreAudio", "Could not open $rate Hz voice playback", error)
+            null
+        }
+    }
+
+    override fun writeVoice(pcm: ByteArray, rate: Int, epoch: Long): Boolean {
         var offset = 0
         while (offset < pcm.size) {
             val count = synchronized(outputLock) {
                 if (epoch != this.epoch) return false
-                val output = track ?: AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setAudioFormat(format(AudioFormat.CHANNEL_OUT_MONO))
-                    .setBufferSizeInBytes(maxOf(6400, AudioTrack.getMinBufferSize(16000,
-                        AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)))
-                    .setTransferMode(AudioTrack.MODE_STREAM).build().also { track = it; it.play() }
+                // Drain/Flush ends the previous stream; don't play a new stream at its rate.
+                if (track?.sampleRate != rate) releaseTrack()
+                val output = track ?: (openTrack(rate) ?: return false).also {
+                    try { it.play() } catch (error: IllegalStateException) {
+                        it.release()
+                        Log.w("EncoreAudio", "Could not start $rate Hz voice playback", error)
+                        return false
+                    }
+                    track = it
+                    reference?.startTrack(rate)
+                }
                 if (reference != null) observeReference(output)
                 output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_NON_BLOCKING).also {
                     if (it > 0) {
@@ -254,7 +282,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         var start = offset
                         val end = offset + it
                         while (start < end) {
-                            val next = minOf(start + 640, end)
+                            val next = minOf(start + rate * 2 / 50, end)
                             var energy = 0.0
                             for (i in start until next - 1 step 2) {
                                 val sample = ((pcm[i].toInt() and 255) or (pcm[i + 1].toInt() shl 8)).toShort().toDouble()
@@ -265,7 +293,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                             start = next
                         }
                         written += it / 2
-                    } else if (it < 0 && reference != null) {
+                    } else if (it < 0) {
                         // A dead track cannot supply clocks or consume the queue.
                         releaseTrack()
                     }
@@ -326,6 +354,6 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         synchronized(outputLock) { epoch++; releaseTrack() }
     }
 
-    private fun format(channel: Int) = AudioFormat.Builder().setSampleRate(16000)
+    private fun format(channel: Int, rate: Int = 16000) = AudioFormat.Builder().setSampleRate(rate)
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(channel).build()
 }
