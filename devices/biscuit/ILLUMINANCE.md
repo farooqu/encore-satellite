@@ -1,22 +1,53 @@
-# Biscuit illuminance: explicitly deferred
+# Biscuit illuminance: driver trial only
 
 Umer's decision on 17 November 2026: **“Keep lux deferred until the driver
-interface is safe.”** Biscuit (Echo Dot 2) lux is deferred, not conditionally
-ready. There must be no production runtime wiring or entity advertisement,
-and it is not an initial-release gate.
+interface is safe.”** Biscuit (Echo Dot 2) still does not advertise illuminance
+to ESPHome. The Linux 6.1.194 driver now has a measurement endpoint for a trial
+on one Dot; this is not hardware qualification or production enablement.
 
-`illuminance_linux.go` is retained as a local, fixture-tested candidate reader
-for `/sys/bus/i2c/devices/0-0039`, not an enabled Biscuit feature. Reconsideration
-requires acquisition-error propagation, lock-safe conversion/CPL checks,
-freshness/autogain review and exact Encore-image qualification as detailed below.
-This decision does not authorize kernel changes or hardware work.
+`illuminance_linux.go` is a fixture-tested legacy reader, not an adapter for this
+trial. Do not wire it to the runtime or use it as a fallback.
 
-Existing Android/shared local support is separate. Neither its implementation
-nor this decision authorizes shipping or integration, or implies Biscuit support.
-The TSL2540 candidate is Biscuit-specific; shared Linux helpers do not imply
-sensor support on Radar (Echo 2) or any other board.
+## One-Dot trial on Linux 6.1.194
 
-## Audited source and units
+The [Biscuit recipe patch](packaging/mt8163/0006-biscuit-harden-tsl2540-measurements.patch)
+ports the measurement ABI to the imported 6.1 driver. It retains the board's
+existing I²C node and fixed-gain defaults. A read of `als_measurement` returns
+`1 sequence start_ns end_ns lux ch0 ch1` or a read error, never a cached record
+on acquisition failure. The timestamps are kernel monotonic nanoseconds that
+bracket the bus read and conversion to estimated lux, not the optical exposure.
+The first observation after a configuration change starts a minimum settling
+delay and returns `EAGAIN`. This delay and an increasing sequence do not prove
+ADC progress, channel latching, sample age, or autozero completion. The vendor
+resume path still leaves a suspended device unavailable until reinitialization.
+
+1. Use an exact signed native A/B build containing the patched kernel and retain
+   the previous confirmed boot and recovery. Do not flash the raw kernel build
+   output. Record the package/boot identity and `uname -r` after reboot.
+2. From the device console, find the driver's bound `*-0039` device rather than
+   assuming bus number 0. Confirm the probe's TSL2540 ID in the kernel log; a DT
+   node without a bound driver is not a pass. Read the new endpoint only:
+
+   ```sh
+   for node in /sys/bus/i2c/drivers/tsl2540/*-0039; do
+       [ -e "$node/als_measurement" ] || continue
+       printf '%s\n' "$node"
+       cat "$node/als_measurement"
+   done
+   ```
+
+   If the first read reports `EAGAIN`, retry after a few seconds. Collect
+   timestamped readings in steady light, covered, then uncovered, repeating
+   the transitions during ring, voice and Sendspin activity. Never write gain,
+   power, or debug registers, scan the shared bus, or inject faults during this
+   live pass. Stop if normal operation regresses or the device becomes unstable.
+3. Before ESPHome enablement, establish a defensible optical freshness bound
+   and qualify read-fault recovery, power/autozero settling and supported suspend
+   transitions using a controlled setup. The live cover/uncover trial alone does
+   not establish those guarantees. Absolute accuracy additionally requires a
+   calibrated reference meter. Android illuminance is separate from this trial.
+
+## Legacy audit: source and units
 
 On 17 November 2026, downloaded Amazon's
 [Echo_Dot_src-6.5.7.1-20251024.tar.bz2](https://fireos-audio-src.s3.amazonaws.com/dMUQiRDxI3hFuRDaF0WTumrp71/Echo_Dot_src-6.5.7.1-20251024.tar.bz2)
@@ -69,19 +100,7 @@ read/permission/parse/timeout failures clear state, but hidden kernel failures
 cannot honestly be detected by this reader. It must not be enabled as a live
 freshness-qualified entity with this legacy ABI.
 
-Prerequisites for reconsidering the deferral, not authorized next actions:
-
-1. Provide/audit a driver measurement callback that propagates acquisition errors,
-   rejects disabled/uninitialized conversion safely under its lock, and provides
-   a defensible acquisition/freshness contract. Review autogain side effects.
-   A kernel change/build/qualification is separate work, not silently included.
-2. Qualify that exact Encore boot image's enabled driver, successful hardware-ID
-   probe/binding, measurement node and read access. Do not infer them from DT,
-   this unit's Techo5 readings or the failed `tsl258x` probe at `0-0029`.
-3. Under separately authorized hardware access, verify samples, cover/uncover,
-   failure/recovery and voice/music coexistence. Absolute accuracy additionally
-   requires a calibrated reference meter and controlled geometry/illumination.
-
-No physical device access, driver changes, runtime enablement or image changes
-were performed for this implementation. Fixtures exercise discovery, driver
-units, darkness, malformed/out-of-range values and reported read failures only.
+The legacy reader fixtures exercise discovery, driver units, darkness,
+malformed/out-of-range values and reported read failures only. They do not
+qualify either kernel, and earlier Techo5 observations are not evidence of a
+successful probe in the exact Encore trial image.

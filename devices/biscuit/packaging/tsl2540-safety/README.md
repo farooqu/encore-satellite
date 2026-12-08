@@ -1,10 +1,11 @@
 # Optional TSL2540 measurement safety patch
 
 **Dot illuminance remains deferred.** This is a source-level, transaction-safe
-measurement ABI candidate, not hardware qualification. The patch is intentionally
-not part of the current AArch64 kernel, wired to an adapter, advertised as a
-capability, or required for Dot bring-up. It targets the retired 3.18 tree. No running device
-was accessed. This does not audit the vendor driver's entire debug/control ABI.
+measurement ABI candidate for the retired 3.18 tree, not hardware qualification.
+Neither patch in this directory is applied by the current recipe. See the
+[separate Linux 6.1 driver trial](../../ILLUMINANCE.md#one-dot-trial-on-linux-61194)
+for the current kernel. This historical work did not access a running device
+or audit the vendor driver's entire debug/control ABI.
 
 ## Pinned source
 
