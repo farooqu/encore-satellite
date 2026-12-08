@@ -57,6 +57,7 @@ type linuxUpdates struct {
 	generation      uint64
 	state           api.UpdateStateResponse
 	jobs            chan updateRequest
+	poll            *time.Ticker
 	cancel          context.CancelFunc
 	busy, activated bool
 	checkAfterJob   bool
@@ -212,6 +213,9 @@ func (u *linuxUpdates) selectChannel(channel string) error {
 		return err
 	}
 	u.channel, u.generation = channel, next
+	if u.poll != nil {
+		u.poll.Reset(updateCheckInterval(channel))
+	}
 	if u.cancel != nil {
 		u.cancel()
 	}
@@ -272,13 +276,28 @@ func (u *linuxUpdates) states() []proto.Message {
 	}
 	return []proto.Message{&api.SelectStateResponse{Key: updateChannelKey, State: u.channel, MissingState: !linuxupdate.Channel(u.channel)}, proto.Clone(&u.state)}
 }
-func (u *linuxUpdates) run(ctx context.Context, changed func() error) {
-	// Match ESPHome's default for managed HTTP updates.
-	tick := time.NewTicker(6 * time.Hour)
-	defer tick.Stop()
-	if u.arm64 != nil {
-		u.request(false)
+
+func updateCheckInterval(channel string) time.Duration {
+	if channel == "dev" {
+		return 15 * time.Minute
 	}
+	return 6 * time.Hour
+}
+
+func (u *linuxUpdates) run(ctx context.Context, changed func() error) {
+	u.mu.Lock()
+	tick := time.NewTicker(updateCheckInterval(u.channel))
+	u.poll = tick
+	if u.arm64 != nil {
+		u.requestLocked(false)
+	}
+	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		tick.Stop()
+		u.poll = nil
+		u.mu.Unlock()
+	}()
 	for {
 		select {
 		case <-ctx.Done():

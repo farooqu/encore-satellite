@@ -27,13 +27,14 @@ After a restart, report the saved desired channel, not the old installed channel
 Expose an ESPHome update entity (`apk_update` on Android, `linux_update` on Linux),
 plus **Check for updates** button `check_updates`.
 An update check uses only the selected target/backend/channel signed feed.
-The device normally checks on startup and every six hours while running,
-matching ESPHome's managed HTTP update cadence; Home Assistant does not schedule
-these checks. Android may report a restored install attempt in place of its
-startup check. A verified offer may carry Markdown release notes in the signed
-`release_summary` field. Home Assistant shows them inline and links to the full
-changelog for an Encore GitHub release. Older feeds without the field still work;
-no extra changelog fetch is required by the device.
+Android and Biscuit normally check on startup. While running, they check every
+15 minutes on Dev and every six hours on Stable. Changing channels restarts the
+interval; Home Assistant does not schedule these checks. Android may report a
+restored install attempt in place of its startup check. A verified offer may
+carry Markdown release notes in the signed `release_summary` field. Home
+Assistant shows them inline and links to the full changelog for an Encore
+GitHub release. Older feeds without the field still work; no extra changelog
+fetch is required by the device.
 Report actual installed version/revision and latest eligible version/revision;
 include revision in displayed version strings to identify the exact package.
 No eligible upgrade reports current==latest; network/trust/compatibility errors

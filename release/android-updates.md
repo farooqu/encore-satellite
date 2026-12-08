@@ -12,9 +12,10 @@ In Home Assistant, pair Encore with the encrypted ESPHome integration. It expose
 **Firmware update**, **Update channel** (`dev` or `stable`), **Check for updates** and
 the **APK update status** diagnostic sensor. Fresh and existing installs default to `dev`; the
 explicit selection persists alongside pairing/dashboard/privacy state. There is
-no channel fallback. Checks run when the satellite starts, every six hours
-while it lives, on channel selection and on ESPHome check requests. A stopped
-app is not a scheduled/background updater. The update entity shows the installed
+no channel fallback. Checks run when the satellite starts, on channel selection
+and on ESPHome check requests. While running, the app checks every 15 minutes on
+Dev and every six hours on Stable. A stopped app is not a scheduled/background
+updater. The update entity shows the installed
 and eligible shared-core SemVer; versionCode remains a separate install gate.
 Without a verified newer offer, Home Assistant receives the installed version
 as both values (it ignores the ESPHome update missing-state flag). Use **APK update

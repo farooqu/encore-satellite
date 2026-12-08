@@ -66,7 +66,7 @@ func (s *updatePollStore) InstalledHighWater(linuxupdate.Manifest) (int64, error
 	return 0, fmt.Errorf("test stop before HTTP")
 }
 
-func TestARM64ChecksAtStartupAndEverySixHours(t *testing.T) {
+func TestARM64ChecksFollowSelectedChannel(t *testing.T) {
 	selection := filepath.Join(t.TempDir(), "selection.json")
 	synctest.Test(t, func(t *testing.T) {
 		resume := make(chan struct{}, 1)
@@ -93,10 +93,21 @@ func TestARM64ChecksAtStartupAndEverySixHours(t *testing.T) {
 		}
 		resume <- struct{}{}
 		assertChecks(3)
+		time.Sleep(15*time.Minute - time.Second)
+		assertChecks(3)
+		time.Sleep(time.Second)
+		assertChecks(4)
+		time.Sleep(15 * time.Minute)
+		assertChecks(5)
+		time.Sleep(5 * time.Minute)
 		if err := u.selectChannel("stable"); err != nil {
 			t.Fatal(err)
 		}
-		assertChecks(4)
+		assertChecks(6)
+		time.Sleep(6*time.Hour - time.Second)
+		assertChecks(6)
+		time.Sleep(time.Second)
+		assertChecks(7)
 	})
 }
 

@@ -15,6 +15,7 @@ import android.content.pm.SigningInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import com.encore.engine.mobile.Mobile
 import com.encore.engine.mobile.Runtime
 import com.encore.engine.mobile.UpdateHost
@@ -36,6 +37,7 @@ import org.robolectric.shadows.ShadowLooper
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -46,6 +48,58 @@ import java.util.concurrent.atomic.AtomicInteger
 class ApkUpdatesTest {
     @Test fun stoppedWorkerRejectsLateResultsAndCanRestart() = exerciseStop(false)
     @Test fun parentCancellationClosesSynchronousFetchAndRejectsLateResults() = exerciseStop(true)
+
+    @Test @Suppress("DEPRECATION") fun periodicChecksFollowSelectedChannel() {
+        val context = RuntimeEnvironment.getApplication()
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        info.signatures = arrayOf(Signature("abcd"))
+        shadowOf(context.packageManager).installPackage(info)
+        val runtime = Shadow.newInstanceOf(Runtime::class.java)
+        val selection = Shadow.extract<UpdateRuntimeShadow>(runtime)
+        selection.selected = "stable" to 4L
+        val fetch = UpdateAttempt().also {
+            it.json = "{}"
+            it.release.countDown()
+        }
+        UpdateMobileShadow.attempt = fetch
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val updater = ApkUpdates(context, runtime, scope)
+        val looper = shadowOf(Looper.getMainLooper())
+        fun advance(ms: Long) = looper.idleFor(ms, TimeUnit.MILLISECONDS)
+        fun expectCheck(channel: String) {
+            assertEquals(channel to false, fetch.requests.poll(3, TimeUnit.SECONDS))
+        }
+        fun expectNoCheck() = assertNull(fetch.requests.poll(100, TimeUnit.MILLISECONDS))
+        fun select(channel: String, generation: Long) {
+            selection.selected = channel to generation
+            updater.requestUpdate(channel, generation, false)
+            expectCheck(channel)
+        }
+        val minute = 60_000L
+        try {
+            updater.start()
+            looper.idle()
+            expectCheck("stable")
+            advance(60 * minute)
+            expectNoCheck()
+            select("dev", 5)
+            advance(15 * minute - 1)
+            expectNoCheck()
+            advance(1)
+            expectCheck("dev")
+            advance(15 * minute)
+            expectCheck("dev")
+            advance(5 * minute)
+            select("stable", 6)
+            advance(360 * minute - 1)
+            expectNoCheck()
+            advance(1)
+            expectCheck("stable")
+        } finally {
+            updater.stop()
+            scope.cancel()
+        }
+    }
 
     @Test @Config(sdk = [29, 34]) fun commitsOnlyEligibleExplicitInstallsAndTracksAndroidResults() = exerciseInstall()
 
@@ -287,6 +341,7 @@ class LegacyArchivePackageManager : ShadowApplicationPackageManager() {
 
 class UpdateAttempt {
     val calls = AtomicInteger()
+    val requests = LinkedBlockingQueue<Pair<String, Boolean>>()
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
     val closed = CountDownLatch(1)
@@ -310,10 +365,11 @@ class UpdateMobileShadow {
 @Implements(value = Runtime::class, isInAndroidSdk = false)
 class UpdateRuntimeShadow {
     companion object { val statuses = CopyOnWriteArrayList<String>() }
+    @Volatile var selected = "dev" to 4L
     @Implementation fun __constructor__() {}
     @Implementation fun configureUpdates(host: UpdateHost, current: String) {}
-    @Implementation fun updateChannel() = "dev"
-    @Implementation fun updateGeneration() = 4L
+    @Implementation fun updateChannel() = selected.first
+    @Implementation fun updateGeneration() = selected.second
     @Implementation fun updateStatus(channel: String, generation: Long, latest: String, status: String, known: Boolean, busy: Boolean, assetURL: String, changelog: String) {
         statuses.add(status)
         if (status.startsWith("Downloaded and verified")) UpdateMobileShadow.attempt.published.countDown()
@@ -326,6 +382,7 @@ class UpdateFetchShadow {
     @Implementation fun __constructor__(refnum: Int) {}
     @Implementation fun fetch(channel: String, download: Boolean): String {
         attempt.calls.incrementAndGet()
+        attempt.requests.add(channel to download)
         attempt.entered.countDown()
         check(attempt.release.await(5, TimeUnit.SECONDS)) { "Test never released Fetch" }
         return attempt.json

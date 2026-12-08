@@ -29,6 +29,25 @@ class ApkUpdates(private val context: Context, private val runtime: Runtime, pri
         val job = SupervisorJob(this@ApkUpdates.scope.coroutineContext[Job])
         val scope = CoroutineScope(this@ApkUpdates.scope.coroutineContext + job)
         var verifier: Updates? = null
+        private var poll: Job? = null
+        private var pollGeneration: Long? = null
+
+        // Called under lifecycle. A new channel selection starts a fresh interval.
+        fun scheduleChecks(channel: String, generation: Long) {
+            if (pollGeneration == generation) return
+            pollGeneration = generation
+            poll?.cancel()
+            val interval = if (channel == "dev") 15 * 60 * 1000L else 6 * 60 * 60 * 1000L
+            poll = scope.launch {
+                while (isActive) {
+                    delay(interval)
+                    synchronized(lifecycle) {
+                        if (worker !== this@Worker || !isActive) return@launch
+                        requestUpdate(channel, generation, false)
+                    }
+                }
+            }
+        }
     }
     private var worker: Worker? = null
     private val installed = context.packageManager.getPackageInfo(context.packageName, signingFlags() or PackageManager.GET_META_DATA)
@@ -67,14 +86,10 @@ class ApkUpdates(private val context: Context, private val runtime: Runtime, pri
                 if (preferences.contains("pending")) clearPending()
             } else installer.reconcile(attempt)
         }
-        val restored = publishAttempt(runtime.updateChannel(), runtime.updateGeneration())
-        next.scope.launch {
-            if (restored) delay(6 * 60 * 60 * 1000L)
-            while (isActive) {
-                requestUpdate(runtime.updateChannel(), runtime.updateGeneration(), false)
-                delay(6 * 60 * 60 * 1000L)
-            }
-        }
+        val channel = runtime.updateChannel()
+        val generation = runtime.updateGeneration()
+        next.scheduleChecks(channel, generation)
+        if (!publishAttempt(channel, generation)) requestUpdate(channel, generation, false)
         Unit
     }
 
@@ -88,7 +103,12 @@ class ApkUpdates(private val context: Context, private val runtime: Runtime, pri
     }
 
     override fun requestUpdate(channel: String, generation: Long, install: Boolean) {
-        val active = synchronized(lifecycle) { worker?.takeIf { it.job.isActive } } ?: return
+        val active = synchronized(lifecycle) {
+            val current = worker?.takeIf { it.job.isActive } ?: return
+            if (runtime.updateChannel() != channel || runtime.updateGeneration() != generation) return
+            current.scheduleChecks(channel, generation)
+            current
+        }
         active.scope.launch(Dispatchers.IO) {
             // Serialize requests, then recheck channel; never install a download
             // for a channel changed while the network operation was in flight.
