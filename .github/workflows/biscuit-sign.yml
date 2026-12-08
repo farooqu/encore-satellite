@@ -38,6 +38,24 @@ on:
       stable_version:
         description: Reviewed release version (required for Stable signing)
         type: string
+  workflow_call:
+    inputs:
+      operation:
+        type: string
+        required: true
+      channel:
+        type: string
+        required: true
+      stable_version:
+        type: string
+        required: true
+      receipt_sha256:
+        type: string
+        required: true
+      same_run_candidate:
+        description: Sign the unsigned Stable candidate built earlier in this run
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -113,16 +131,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.same_run_candidate && inputs.operation == 'sign-stable-candidate'
+        with:
+          name: biscuit-native-unsigned
+          path: ${{ runner.temp }}/candidate
       - name: Download the exact reviewed candidate from this repository
         id: candidate
         if: github.event_name == 'workflow_run' || inputs.operation != 'check-gate'
         env:
           GH_TOKEN: ${{ github.token }}
+          SAME_RUN_CANDIDATE: ${{ inputs.same_run_candidate }}
         run: |
           set -euo pipefail
           receipt="$RUNNER_TEMP/candidate/receipt.json"
           published_stable=false
-          if [[ "$CHANNEL" == stable && -z "$BUILD_RUN" ]]; then
+          if [[ "$SAME_RUN_CANDIDATE" == true ]]; then
+            test "$OPERATION" = sign-stable-candidate
+            test -z "$BUILD_RUN"
+            SOURCE="$GITHUB_SHA"
+          elif [[ "$CHANNEL" == stable && -z "$BUILD_RUN" ]]; then
             [[ "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
             tag="biscuit-v$STABLE_VERSION"
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.immutable and (.draft or .prerelease | not)' | grep -Fx true
@@ -236,12 +264,14 @@ jobs:
           name: biscuit-native-signed
           path: ${{ runner.temp }}/candidate
           if-no-files-found: error
+          overwrite: ${{ inputs.same_run_candidate == true }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.candidate.outputs.receipt_sha256 != '' && env.CHANNEL != 'none'
         with:
           name: biscuit-native-signed-feed
           path: ${{ runner.temp }}/signed-feed
           if-no-files-found: error
+          overwrite: ${{ inputs.channel == 'stable' }}
       - name: Route the verified release
         id: release
         if: github.event_name == 'workflow_run' || inputs.operation == 'deliver-dev'

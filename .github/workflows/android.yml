@@ -24,6 +24,16 @@ on:
       stable_version:
         type: string
         description: Build a signed Stable candidate with this source-pinned version
+  workflow_call:
+    inputs:
+      stable_version:
+        type: string
+        required: true
+    outputs:
+      receipt_sha256:
+        value: ${{ jobs.signed-candidate.outputs.receipt_sha256 }}
+      signed_artifact:
+        value: ${{ jobs.signed-candidate.outputs.signed_artifact }}
 
 permissions:
   contents: read

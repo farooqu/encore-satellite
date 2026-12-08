@@ -1,0 +1,175 @@
+name: Release Stable
+run-name: Stable · ${{ inputs.target }} · ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Product selected in the signed release commit on main
+        type: choice
+        required: true
+        options: [android-generic, biscuit]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    uses: ./.github/workflows/authorize-stable.yml
+
+  plan:
+    needs: authorize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the version and notes against the previous Stable release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          plan=$(python3 release/stable_release.py "$GITHUB_SHA" "$TARGET" plan)
+          printf 'version=%s\n' "$(jq -er .version <<< "$plan")" >> "$GITHUB_OUTPUT"
+          jq -r .notes <<< "$plan" >> "$GITHUB_STEP_SUMMARY"
+
+  build-android:
+    needs: plan
+    if: inputs.target == 'android-generic'
+    uses: ./.github/workflows/android.yml
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    with:
+      stable_version: ${{ needs.plan.outputs.version }}
+
+  build-biscuit:
+    needs: plan
+    if: inputs.target == 'biscuit'
+    uses: ./.github/workflows/biscuit-arm64-dev.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      stable_version: ${{ needs.plan.outputs.version }}
+
+  sign-biscuit-package:
+    needs: [plan, build-biscuit]
+    uses: ./.github/workflows/biscuit-sign.yml
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    with:
+      operation: sign-stable-candidate
+      channel: none
+      stable_version: ${{ needs.plan.outputs.version }}
+      receipt_sha256: ${{ needs.build-biscuit.outputs.receipt_sha256 }}
+      same_run_candidate: true
+
+  publish:
+    needs: [plan, build-android, build-biscuit, sign-biscuit-package]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((inputs.target == 'android-generic' && needs.build-android.result == 'success') ||
+       (inputs.target == 'biscuit' && needs.sign-biscuit-package.result == 'success'))
+    concurrency:
+      group: release-publication
+      queue: max
+    environment: release-dev-publication
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      receipt_sha256: ${{ steps.publish.outputs.receipt_sha256 }}
+    steps:
+      - name: Require repository setup for immutable releases and Stable OTA
+        env:
+          SETUP_APPROVED: ${{ vars.RELEASE_SETUP_APPROVED }}
+        run: test "$SETUP_APPROVED" = true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.target == 'biscuit' && 'biscuit-native-signed' || needs.build-android.outputs.signed_artifact }}
+          path: ${{ runner.temp }}/candidate
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        if: inputs.target == 'android-generic'
+        with:
+          packages: build-tools;36.0.0
+      - name: Verify package versions and publish signed Stable assets
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          RECEIPT_SHA256: ${{ needs.build-android.outputs.receipt_sha256 || needs.build-biscuit.outputs.receipt_sha256 }}
+          PUBLIC_KEY: ${{ inputs.target == 'biscuit' && vars.BISCUIT_METADATA_PUBLIC_KEY_PEM || vars.ANDROID_METADATA_PUBLIC_KEY_PEM }}
+          CERTIFICATE: ${{ vars.ANDROID_CERTIFICATE_SHA256 }}
+        run: |
+          set -euo pipefail
+          jq -e --arg target "$TARGET" '.stable_ota_targets | index($target) != null' release/dev-automation.json >/dev/null
+          if test "$TARGET" = android-generic; then export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"; fi
+          printf '%s\n' "$PUBLIC_KEY" > "$RUNNER_TEMP/root.pem"
+          python3 release/stable_release.py "$GITHUB_SHA" "$TARGET" publish "$RUNNER_TEMP/candidate" \
+            --public-key "$RUNNER_TEMP/root.pem" --receipt-sha256 "$RECEIPT_SHA256" --certificate "$CERTIFICATE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'receipt_sha256=%s\n' "$RECEIPT_SHA256" >> "$GITHUB_OUTPUT"
+
+  sign-android-feed:
+    needs: [plan, publish]
+    if: inputs.target == 'android-generic'
+    uses: ./.github/workflows/android-stable.yml
+    with:
+      stable_version: ${{ needs.plan.outputs.version }}
+      receipt_sha256: ${{ needs.publish.outputs.receipt_sha256 }}
+
+  sign-biscuit-feed:
+    needs: [plan, publish]
+    if: inputs.target == 'biscuit'
+    uses: ./.github/workflows/biscuit-sign.yml
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    with:
+      operation: sign
+      channel: stable
+      stable_version: ${{ needs.plan.outputs.version }}
+      receipt_sha256: ${{ needs.publish.outputs.receipt_sha256 }}
+
+  activate:
+    needs: [plan, publish, sign-android-feed, sign-biscuit-feed]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' &&
+      ((inputs.target == 'android-generic' && needs.sign-android-feed.result == 'success') ||
+       (inputs.target == 'biscuit' && needs.sign-biscuit-feed.result == 'success'))
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/activate-feed.yml
+    with:
+      target: ${{ inputs.target }}
+      version: ${{ needs.plan.outputs.version }}
+      stable_version: ${{ needs.plan.outputs.version }}
+      signed_feed_artifact: ${{ inputs.target == 'biscuit' && 'biscuit-native-signed-feed' || needs.sign-android-feed.outputs.signed_feed_artifact }}
+      receipt_sha256: ${{ needs.publish.outputs.receipt_sha256 }}

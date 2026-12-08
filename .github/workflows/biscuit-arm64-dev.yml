@@ -17,6 +17,14 @@ on:
       stable_version:
         description: Build an unsigned Stable candidate with this source-pinned version
         type: string
+  workflow_call:
+    inputs:
+      stable_version:
+        type: string
+        required: true
+    outputs:
+      receipt_sha256:
+        value: ${{ jobs.build.outputs.receipt_sha256 }}
 
 # Direct pushes to main can change this workflow. It must never have access
 # to the Echo Dot signing key or a privileged publication credential.
@@ -44,6 +52,8 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      receipt_sha256: ${{ steps.receipt.outputs.sha256 }}
     container:
       image: debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
     defaults:
@@ -189,12 +199,14 @@ jobs:
           cat build/biscuit-arm64-dev/evidence.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare unsigned native A/B candidate for independent review
         if: steps.inputs.outputs.tag != ''
+        id: receipt
         run: |
           set -euo pipefail
           stable=()
           if test -n "$STABLE_VERSION"; then stable=(--stable-version "$STABLE_VERSION"); fi
           python3 release/pipeline.py prepare-native-ci build/biscuit-arm64-dev "${stable[@]}" \
             --output "$RUNNER_TEMP/native-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/native-candidate/receipt.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_run' && steps.inputs.outputs.tag != ''
         with:
@@ -208,6 +220,7 @@ jobs:
           name: biscuit-native-unsigned
           path: ${{ runner.temp }}/native-candidate
           if-no-files-found: error
+          overwrite: ${{ inputs.stable_version != '' }}
           retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.inputs.outputs.tag != ''
@@ -219,4 +232,5 @@ jobs:
             build/biscuit-arm64-dev/sources
             build/biscuit-arm64-dev/evidence.txt
           if-no-files-found: error
+          overwrite: ${{ inputs.stable_version != '' }}
           retention-days: 30

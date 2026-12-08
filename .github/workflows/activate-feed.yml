@@ -16,6 +16,9 @@ on:
       receipt_sha256:
         required: true
         type: string
+      stable_version:
+        description: Select Stable instead of Dev for the same-run signed feed
+        type: string
   workflow_dispatch:
     inputs:
       target:
@@ -57,14 +60,14 @@ permissions:
 
 jobs:
   authorize-stable:
-    if: github.event_name == 'workflow_dispatch' && inputs.channel == 'stable'
+    if: github.event_name == 'workflow_dispatch' && (inputs.channel == 'stable' || inputs.stable_version != '')
     uses: ./.github/workflows/authorize-stable.yml
 
   select:
     needs: authorize-stable
     if: >-
       !cancelled() && github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      (inputs.channel != 'stable' || needs.authorize-stable.result == 'success') &&
+      ((inputs.channel != 'stable' && inputs.stable_version == '') || needs.authorize-stable.result == 'success') &&
       (github.event_name == 'workflow_dispatch' || (inputs.signed_feed_artifact != '' &&
        (github.event_name == 'workflow_run' || github.event_name == 'push')))
     concurrency:
@@ -83,9 +86,9 @@ jobs:
       TARGET: ${{ inputs.target }}
       VERSION: ${{ inputs.version }}
       STABLE_VERSION: ${{ inputs.stable_version }}
-      CHANNEL: ${{ inputs.signed_feed_artifact != '' && 'dev' || inputs.channel }}
+      CHANNEL: ${{ inputs.signed_feed_artifact != '' && (inputs.stable_version != '' && 'stable' || 'dev') || inputs.channel }}
       ACTIVATE: ${{ inputs.signed_feed_artifact != '' || inputs.activate }}
-      PROMOTE_STABLE: ${{ inputs.promote_stable }}
+      PROMOTE_STABLE: ${{ (inputs.signed_feed_artifact != '' && inputs.stable_version != '') || inputs.promote_stable }}
       SIGNED_FEED_ARTIFACT: ${{ inputs.signed_feed_artifact }}
       STAGING_TAG: ${{ inputs.staging_tag }}
       RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
@@ -101,7 +104,7 @@ jobs:
           case "$CHANNEL" in
             dev) ;;
             stable)
-              if test "$PROMOTE_STABLE" != true || test -n "$SIGNED_FEED_ARTIFACT"; then
+              if test "$PROMOTE_STABLE" != true || [[ -n "$SIGNED_FEED_ARTIFACT" && "$VERSION" != "$STABLE_VERSION" ]]; then
                 echo '::error::Stable requires explicit promotion of the reviewed release.'
                 exit 1
               fi ;;

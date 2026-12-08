@@ -77,48 +77,39 @@ Do not lower signed versions or bypass the device's OTA compatibility rules.
 
 ### Build and release Stable
 
-Build the version users should see installed. `stable-builds.json` selects the
-allowed versions on the exact source commit: Android Display `0.10.1` and
-Biscuit `0.10.0` for the first versioned packages. The Android `0.10.0` pointer
-release is already immutable. Keep `first_revision` fixed: it reserves separate
-updater revisions for Dev and Stable on new sources without changing old
-receipts or the Dev display labels. Android Assistant does not use this path.
+Use **Release Stable** for Android Display and Biscuit. It builds the version
+users will see installed. It never relabels a Dev package. Android Assistant
+does not use this workflow.
 
-Stable runs only by manual dispatch. Start each Stable workflow as `farooqu`
-on protected `main` when its tip has your verified personal commit signature.
-GitHub's own signature on a web merge or bot commit does not count. The workflow
-checks the commit at dispatch, even when the release package comes from an older
-commit. If the tip lacks your signature, push a personally signed commit before
-dispatching. A push or merge alone never starts Stable. There is no deployment
-review prompt for this path.
+1. Start from the tip of `main`. Find the product's previous immutable Stable
+   GitHub release and use its tag's commit as the baseline. Run
+   `python3 release/stable_plan.py PRODUCT MAIN_SHA BASELINE_SHA --previous VERSION`
+   to preview the version and draft notes. Test the changes before starting the
+   release. Skip the release if the preview finds no version bump.
+2. Update the product's version in `release/stable-builds.json`. Leave
+   `first_revision` unchanged. Write a short list of user-facing changes and
+   any install or update instructions in `release/changelogs/TAG.md`, using
+   the full new tag as the filename stem. For example, Android Display `0.11.0`
+   uses `android-tablet-v0.11.0.md`. If the planner needs a decision about an
+   ambiguous commit, save its reviewed decision map in `TAG.json` beside the
+   notes. Commit the version and notes together as a personally signed
+   `chore(release): …` commit on protected `main`.
+3. As `farooqu`, manually run **Release Stable** on `main` at that commit and
+   select the product. A push alone never starts Stable. The workflow verifies
+   your signature, recalculates the version from published Stable history, and
+   adds a **Full commit history** link to the curated notes. Keep the notes
+   short enough that the text and link fit in Home Assistant's update notes.
+4. The run builds, signs and checks the package version before publishing the
+   immutable GitHub release. It then signs, validates and activates the matching
+   Stable OTA feed with the same notes. There are no review prompts in the run.
+   A failed check stops later jobs. Verify the live feed before opening the next
+   Dev train for that product.
 
-1. On protected `main`, dispatch **Android Tablet · Checks and Dev release**
-   with `stable_version=0.10.1`. The build uses the existing
-   `android-dev-signing` keys after checking your signature. The run retains
-   `android-stable-signed-<attempt>` with the signed APK, receipts and
-   source kits. For Biscuit, run **Biscuit · Build Dev packages** with
-   `stable_version=0.10.0` and the exact first-parent `source`. It retains the
-   unsigned `biscuit-native-unsigned` candidate. To sign its receipt, run
-   **Biscuit · Sign and deliver Dev** with `operation=sign-stable-candidate`,
-   `stable_version`, `build_run`, `source` and the reviewed `receipt_sha256`.
-   Neither build publishes a release.
-2. Verify the candidate with `pipeline.py verify` and qualify the exact signed
-   bytes for fresh install and updates from the previous build. Put all verified
-   candidate files and the reviewed notes in the GitHub release draft with the
-   exact candidate source. For the existing Biscuit `0.10.0` draft, remove the
-   old `promotion.json` and Dev package links when replacing them with the new
-   assets. Re-download and verify the draft assets before publishing an immutable
-   non-prerelease. Do not publish a pointer record for a versioned build.
-3. Run **Android Tablet · Sign Stable OTA** with the published Stable version
-   and receipt hash. For Biscuit, use `operation=sign`,
-   `channel=stable`, the Stable version and receipt hash. Leave `build_run` and
-   `source` blank so the signer reads the immutable release. Both signers use
-   the published release notes and emit `stable.jws`.
-4. Stage `stable.jws` for **Release · Update OTA feed**. Set `version` and
-   `stable_version` to the same installed Stable version. Validate with
-   `activate=false`, then run it again on purpose with
-   `activate=true` and `promote_stable=true`. Verify the live feed before opening
-   the next Dev train for that product.
+If a run fails after publication, rerun the failed jobs. The immutable release
+can be reused only if its assets and notes still match. If a run leaves a draft,
+inspect it before retrying; the workflow never overwrites a draft. To repair the
+OTA feed of an already published release without rebuilding it, use the
+standalone Stable signing and activation workflows described below.
 
 ### Verify and maintain legacy Dev promotions
 

@@ -12,6 +12,17 @@ on:
         description: Reviewed SHA-256 of the retained receipt.json
         type: string
         required: true
+  workflow_call:
+    inputs:
+      stable_version:
+        type: string
+        required: true
+      receipt_sha256:
+        type: string
+        required: true
+    outputs:
+      signed_feed_artifact:
+        value: ${{ jobs.sign.outputs.signed_feed_artifact }}
 
 permissions:
   contents: read
@@ -25,6 +36,8 @@ jobs:
     environment: android-dev-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      signed_feed_artifact: android-stable-feed-${{ github.run_attempt }}
     env:
       STABLE_VERSION: ${{ inputs.stable_version }}
       RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}

@@ -594,6 +594,62 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(stable["url"].endswith("/android-tablet-v0.10.1/app.apk"))
         self.verified("stage-feed", "--channel", "stable", "--feed", feed, "--site", self.build / "site")
 
+    def test_stable_release_uses_published_baseline_and_committed_notes(self):
+        target = "android-generic"
+        resolver = self.repo / "release/biscuit_dev.py"
+        resolver.write_text(resolver.read_text().replace(ANCHOR, self.source))
+        train = self.repo / "release/dev-trains.json"
+        train.write_text(json.dumps({target: {"base": "0.10.0", "first_revision": 1_000_000_001,
+                                               "ordering_major": 1}}))
+        policy = self.repo / "release/stable-builds.json"
+        policy.write_text(json.dumps({"first_revision": 1_000_000_001, "versions": {target: "0.10.1"}}))
+        self.git("add", "release")
+        self.git("commit", "-qm", "chore(release): ship Android Display 0.10.1")
+        previous = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "android-tablet-v0.10.1", previous)
+        host = self.repo / "devices/android-generic/Host.kt"
+        host.parent.mkdir(parents=True)
+        host.write_text("reconnect fix\n")
+        self.git("add", str(host))
+        self.git("commit", "-qm", "fix(android): reconnect after a network change")
+        self.git("tag", "android-tablet-v0.10.2-dev.7")
+        self.git("tag", "biscuit-v0.11.0")
+
+        def release_commit(version):
+            policy.write_text(json.dumps({"first_revision": 1_000_000_001, "versions": {target: version}}))
+            notes = self.repo / f"release/changelogs/android-tablet-v{version}.md"
+            notes.parent.mkdir(exist_ok=True)
+            notes.write_text("## What's changed\n\nEncore reconnects after the network changes.\n")
+            self.git("add", str(policy), str(notes))
+            self.git("commit", "-qm", f"chore(release): ship Android Display {version}")
+            notes.write_text("Uncommitted draft text\n")
+            return self.git("rev-parse", "HEAD").strip()
+
+        wrong_source = release_commit("0.11.0")
+        source = release_commit("0.10.2")
+        releases = [{"tag_name": "android-tablet-v0.10.1", "immutable": True, "draft": False, "prerelease": False},
+                    {"tag_name": "android-tablet-v0.10.2-dev.7", "immutable": True, "draft": False, "prerelease": True},
+                    {"tag_name": "biscuit-v0.11.0", "immutable": True, "draft": False, "prerelease": False},
+                    {"tag_name": "android-tablet-v0.11.1", "immutable": False, "draft": True, "prerelease": False}]
+        gh = self.build / "gh"
+        gh.write_text(f"#!/bin/sh\ncat '{self.build / 'github-releases.json'}'\n")
+        gh.chmod(0o755)
+        (self.build / "github-releases.json").write_text(json.dumps([releases]))
+
+        def plan(commit):
+            return subprocess.run([sys.executable, "release/stable_release.py", commit, target, "plan"],
+                                  cwd=self.repo, capture_output=True, text=True,
+                                  env={**os.environ, "PATH": f"{self.build}:{os.environ['PATH']}"})
+
+        wrong = plan(wrong_source)
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("must match Conventional Commits (0.10.2), not 0.11.0", wrong.stderr)
+        result = plan(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = ("## What's changed\n\nEncore reconnects after the network changes.\n\n"
+                    f"[Full commit history since android-tablet-v0.10.1](https://github.com/farooqu/encore-satellite/compare/{previous}...{source})")
+        self.assertEqual(json.loads(result.stdout)["notes"], expected)
+
     def test_dev_plan_opens_train_even_if_legacy_release_has_the_same_base(self):
         legacy = self.source
         self.git("tag", "android-assistant-r1000000090", legacy)
