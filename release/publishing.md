@@ -108,7 +108,8 @@ a reviewed JSON map of SHA to `none`, `patch`, `minor` or `major` for this produ
    and signs `stable.jws` with the published Stable notes. It does not publish
    a release or activate a feed. For Biscuit, run **Biscuit · Sign and deliver
    Dev** with `operation=sign`, `channel=stable`, `stable_version`, `build_run`,
-   `source` and `receipt_sha256`. The owner approves in `biscuit-stable-signing`.
+   `source` and `receipt_sha256`. The owner approves in `release-feeds` before
+   the workflow can use the existing key in `biscuit-signing`.
    The workflow uploads `stable.jws` in `biscuit-native-signed-feed` without
    publishing or activating it. You can also sign either target offline with
    `pipeline.py feed --channel stable --promotion promotion.json`.
@@ -187,15 +188,13 @@ Restrict the environment to exact `main` and disable administrator deployment
 bypass. `operation=check-gate` exercises the environment without checkout,
 download or secret access. Use `operation=sign` for a reviewed manual pilot.
 
-For Stable, set up a separate `biscuit-stable-signing` environment. Restrict
-deployment to the `main` branch, disable administrator bypass, and make the
-repository owner the only required reviewer. Allow the owner to approve runs
-they start. Set `BISCUIT_STABLE_METADATA_PRIVATE_KEY_PEM` as an environment
-secret using the same private key as Dev, and set
-`BISCUIT_METADATA_PUBLIC_KEY_PEM` as an environment variable. Do not set the
-Stable secret at repository scope. A missing Stable key stops the job rather
-than using the Dev secret. Use `operation=check-gate` and `channel=stable` to
-verify that GitHub requests owner approval without accessing either key.
+Stable signing waits for a separate approval job in `release-feeds`. Keep that
+environment restricted to `main`, with administrator bypass disabled and the
+owner as the only required reviewer. Allow the owner to approve runs they start.
+The approval job cannot access the signing key. After approval, the signing job
+uses the existing key in `biscuit-signing`. Dev skips the approval job. Use
+`operation=check-gate` and `channel=stable` to verify the approval prompt without
+signing anything. Signing approval does not activate the feed.
 
 The pilot uses an owner-approved solo trust model: append-only `main`, owner
 review in Amp before direct pushes, and verified commits. The owner approved

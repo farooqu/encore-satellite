@@ -1,8 +1,10 @@
 name: Biscuit · Sign and deliver Dev
 run-name: >-
   ${{ github.event_name == 'workflow_run' && format('Automatic Dev · {0}', github.event.workflow_run.head_sha) ||
+      inputs.operation == 'check-gate' && inputs.channel == 'stable' && 'Manual · Check Stable approval' ||
       inputs.operation == 'check-gate' && 'Manual · Check signing gate' ||
       inputs.operation == 'deliver-dev' && format('Manual · Deliver Dev candidate {0}', inputs.source) ||
+      inputs.channel == 'stable' && format('Manual · Sign Stable {0} from {1}', inputs.stable_version, inputs.source) ||
       format('Manual · Sign candidate {0}', inputs.source) }}
 
 on:
@@ -71,12 +73,28 @@ jobs:
             echo 'eligible=true' >> "$GITHUB_OUTPUT"
           fi
 
+  approve-stable:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'farooqu/encore-satellite' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && inputs.channel == 'stable' &&
+      (inputs.operation == 'sign' || inputs.operation == 'check-gate')
+    environment: release-feeds
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record approval without accessing signing credentials
+        run: echo 'The owner approved the Biscuit Stable signing gate.' >> "$GITHUB_STEP_SUMMARY"
+
   sign:
-    needs: eligible-main-build
+    needs: [eligible-main-build, approve-stable]
     if: >-
       !cancelled() && github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      (github.event_name == 'workflow_dispatch' || needs.eligible-main-build.outputs.eligible == 'true')
-    environment: ${{ inputs.channel == 'stable' && inputs.operation != 'deliver-dev' && 'biscuit-stable-signing' || 'biscuit-signing' }}
+      ((github.event_name == 'workflow_run' && needs.eligible-main-build.outputs.eligible == 'true') ||
+      (github.event_name == 'workflow_dispatch' &&
+      (inputs.channel != 'stable' || inputs.operation == 'deliver-dev' ||
+      (inputs.operation == 'sign' && needs.approve-stable.result == 'success'))))
+    environment: biscuit-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -159,14 +177,13 @@ jobs:
       - name: Sign the receipt and optional feed with the pinned Ed25519 root
         if: steps.candidate.outputs.receipt_sha256 != ''
         env:
-          # Select the secret name first so a missing Stable key cannot fall back to Dev.
-          PRIVATE_KEY: ${{ secrets[env.CHANNEL == 'stable' && 'BISCUIT_STABLE_METADATA_PRIVATE_KEY_PEM' || 'BISCUIT_METADATA_PRIVATE_KEY_PEM'] }}
+          PRIVATE_KEY: ${{ secrets.BISCUIT_METADATA_PRIVATE_KEY_PEM }}
           PUBLIC_KEY: ${{ vars.BISCUIT_METADATA_PUBLIC_KEY_PEM }}
         run: |
           set -euo pipefail
           umask 077
           if [[ -z "$PRIVATE_KEY" || -z "$PUBLIC_KEY" ]]; then
-            echo '::error::Provision the metadata key and public key in the selected signing environment.'
+            echo '::error::Provision the metadata key and public key in biscuit-signing.'
             exit 1
           fi
           key=$(mktemp "$RUNNER_TEMP/biscuit-key.XXXXXX")
