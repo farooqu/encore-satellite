@@ -14,6 +14,9 @@ on:
       source:
         description: Exact first-parent main SHA to rebuild (defaults to current main)
         type: string
+      stable_version:
+        description: Build an unsigned Stable candidate with this source-pinned version
+        type: string
 
 # Direct pushes to main can change this workflow. It must never have access
 # to the Echo Dot signing key or a privileged publication credential.
@@ -40,6 +43,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SOURCE: ${{ github.event.workflow_run.head_sha || inputs.source || github.sha }}
+      STABLE_VERSION: ${{ inputs.stable_version }}
     steps:
       - name: Prepare pinned release environment and planning tools
         run: |
@@ -79,6 +83,11 @@ jobs:
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
           git rev-list --first-parent origin/main | grep -Fx "$SOURCE" > /dev/null
+          if test -n "$STABLE_VERSION"; then
+            test "$GITHUB_REPOSITORY" = farooqu/encore-satellite
+            test "$GITHUB_REF_PROTECTED" = true
+            gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE" --jq '.commit.verification.verified' | grep -Fx true
+          fi
           if test -f release/dev_plan.py; then echo 'planning=true' >> "$GITHUB_OUTPUT"; fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: github.event_name == 'workflow_run' && steps.source.outputs.planning == 'true'
@@ -92,7 +101,9 @@ jobs:
         id: inputs
         run: |
           set -euo pipefail
-          if test -f release/product_versions.py; then
+          if test -n "$STABLE_VERSION"; then
+            release=$(python3 release/product_versions.py "$SOURCE" biscuit --stable-version "$STABLE_VERSION")
+          elif test -f release/product_versions.py; then
             release=$(python3 release/product_versions.py "$SOURCE" biscuit)
           else
             release=$(python3 release/biscuit_dev.py "$SOURCE")
@@ -171,7 +182,9 @@ jobs:
         if: steps.inputs.outputs.tag != ''
         run: |
           set -euo pipefail
-          python3 release/pipeline.py prepare-native-ci build/biscuit-arm64-dev \
+          stable=()
+          if test -n "$STABLE_VERSION"; then stable=(--stable-version "$STABLE_VERSION"); fi
+          python3 release/pipeline.py prepare-native-ci build/biscuit-arm64-dev "${stable[@]}" \
             --output "$RUNNER_TEMP/native-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_run' && steps.inputs.outputs.tag != ''

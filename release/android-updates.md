@@ -122,7 +122,7 @@ Configure unattended Dev and credentials only through the signing setup owner:
   key that matches the embedded public root. The APK keystore cannot replace
   it. Provision it in `android-dev-signing` for unattended Dev only when
   authorized, and leave Android out of `automatic_dev_targets` until ready.
-  For the [manual Stable signer](publishing.md#review-and-promote-stable),
+  For [manual Stable builds and feed signing](publishing.md#build-and-release-stable),
   provision the same key in the protected `android-signing` environment.
   Keep recoverable, access-controlled key backups.
 

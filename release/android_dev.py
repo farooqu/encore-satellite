@@ -1,4 +1,4 @@
-"""Assemble the Android-specific evidence and source kit for a Dev receipt."""
+"""Assemble the Android-specific evidence and source kit for a release receipt."""
 
 import argparse
 import base64
@@ -96,6 +96,7 @@ def prepare(work, output):
                                  "public_key": os.environ["ENCORE_UPDATE_PUBLIC_KEY"]},
     }) + b"\n")
     pipeline.prepare({"target": "android-generic", "identity": "main", "artifact": str(apk),
+                      "stable_version": os.environ.get("STABLE_VERSION") or None,
                       "reproduced_artifact": str(repeat), "evidence": str(evidence), "toolchain": toolchain,
                       "recipe": ".github/workflows/android.yml", "review": "approved-for-distribution",
                       "certificate_sha256": certificate, "sources": {"dependencies": str(dependencies)}}, output)

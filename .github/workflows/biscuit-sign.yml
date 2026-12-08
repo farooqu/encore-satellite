@@ -4,7 +4,8 @@ run-name: >-
       inputs.operation == 'check-gate' && inputs.channel == 'stable' && 'Manual · Check Stable approval' ||
       inputs.operation == 'check-gate' && 'Manual · Check signing gate' ||
       inputs.operation == 'deliver-dev' && format('Manual · Deliver Dev candidate {0}', inputs.source) ||
-      inputs.channel == 'stable' && format('Manual · Sign Stable {0} from {1}', inputs.stable_version, inputs.source) ||
+      inputs.operation == 'sign-stable-candidate' && format('Manual · Sign Stable candidate {0} from {1}', inputs.stable_version, inputs.source) ||
+      inputs.channel == 'stable' && format('Manual · Sign Stable {0}', inputs.stable_version) ||
       format('Manual · Sign candidate {0}', inputs.source) }}
 
 on:
@@ -16,12 +17,12 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Check the gate, sign an exact candidate, or deliver a reviewed Dev retry
+        description: Check a gate, sign a candidate or feed, or deliver a Dev retry
         type: choice
-        options: [check-gate, sign, deliver-dev]
+        options: [check-gate, sign, sign-stable-candidate, deliver-dev]
         default: check-gate
       build_run:
-        description: For signing, successful Biscuit ARM64 build run ID
+        description: Successful Biscuit ARM64 build run ID (omit for a published Stable build)
         type: string
       source:
         description: For signing, exact first-parent main SHA in the reviewed receipt
@@ -35,7 +36,7 @@ on:
         options: [none, stable, dev]
         default: none
       stable_version:
-        description: Published Stable release version holding promotion.json (required for Stable signing)
+        description: Reviewed release version (required for Stable signing)
         type: string
 
 permissions:
@@ -76,8 +77,9 @@ jobs:
   approve-stable:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'farooqu/encore-satellite' &&
-      github.ref == 'refs/heads/main' && github.ref_protected && inputs.channel == 'stable' &&
-      (inputs.operation == 'sign' || inputs.operation == 'check-gate')
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (inputs.operation == 'sign-stable-candidate' ||
+      (inputs.channel == 'stable' && (inputs.operation == 'sign' || inputs.operation == 'check-gate')))
     environment: release-feeds
     permissions: {}
     runs-on: ubuntu-24.04
@@ -92,8 +94,8 @@ jobs:
       !cancelled() && github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
       ((github.event_name == 'workflow_run' && needs.eligible-main-build.outputs.eligible == 'true') ||
       (github.event_name == 'workflow_dispatch' &&
-      (inputs.channel != 'stable' || inputs.operation == 'deliver-dev' ||
-      (inputs.operation == 'sign' && needs.approve-stable.result == 'success'))))
+      (inputs.operation == 'deliver-dev' || (inputs.channel != 'stable' && inputs.operation != 'sign-stable-candidate') ||
+      (needs.approve-stable.result == 'success' && (inputs.operation == 'sign' || inputs.operation == 'sign-stable-candidate')))))
     environment: biscuit-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -106,7 +108,8 @@ jobs:
       OPERATION: ${{ inputs.operation }}
       SOURCE: ${{ inputs.source }}
       RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
-      CHANNEL: ${{ (github.event_name == 'workflow_run' || inputs.operation == 'deliver-dev') && 'dev' || inputs.channel }}
+      CHANNEL: ${{ (github.event_name == 'workflow_run' || inputs.operation == 'deliver-dev') && 'dev' || (inputs.operation == 'sign-stable-candidate' && 'none' || inputs.channel) }}
+      STABLE_VERSION: ${{ inputs.stable_version }}
     steps:
       - name: Confirm environment approval without accessing secrets
         if: inputs.operation == 'check-gate'
@@ -114,24 +117,34 @@ jobs:
       # Run only the separately approved signing workflow's code, never check
       # out the input candidate SHA or run code from the candidate artifact.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: github.event_name == 'workflow_run' || inputs.operation == 'sign' || inputs.operation == 'deliver-dev'
+        if: github.event_name == 'workflow_run' || inputs.operation != 'check-gate'
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Download the exact reviewed candidate from this repository
         id: candidate
-        if: github.event_name == 'workflow_run' || inputs.operation == 'sign' || inputs.operation == 'deliver-dev'
+        if: github.event_name == 'workflow_run' || inputs.operation != 'check-gate'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" '
-            .path == ".github/workflows/biscuit-arm64-dev.yml" and .head_repository.full_name == $repo and
-            .head_branch == "main" and .conclusion == "success" and
-            (.event == "workflow_run" or ($event == "workflow_dispatch" and .event == "workflow_dispatch"))' > /dev/null
-          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name biscuit-native-unsigned --dir "$RUNNER_TEMP/candidate"
           receipt="$RUNNER_TEMP/candidate/receipt.json"
+          published_stable=false
+          if [[ "$CHANNEL" == stable && -z "$BUILD_RUN" ]]; then
+            [[ "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            tag="biscuit-v$STABLE_VERSION"
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.immutable and (.draft or .prerelease | not)' | grep -Fx true
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/candidate"
+            SOURCE=$(git rev-parse "refs/tags/$tag^{commit}")
+            published_stable=true
+          else
+            [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" '
+              .path == ".github/workflows/biscuit-arm64-dev.yml" and .head_repository.full_name == $repo and
+              .head_branch == "main" and .conclusion == "success" and
+              (.event == "workflow_run" or ($event == "workflow_dispatch" and .event == "workflow_dispatch"))' > /dev/null
+            gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name biscuit-native-unsigned --dir "$RUNNER_TEMP/candidate"
+          fi
           if test "$GITHUB_EVENT_NAME" = workflow_run; then
             SOURCE=$(jq -er '.source' "$receipt")
             RECEIPT_SHA256=$(sha256sum "$receipt" | cut -d ' ' -f 1)
@@ -139,9 +152,11 @@ jobs:
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ && "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
           git rev-list --first-parent HEAD | grep -Fx "$SOURCE" > /dev/null
           printf '%s  %s\n' "$RECEIPT_SHA256" "$receipt" | sha256sum -c -
-          jq -e --arg source "$SOURCE" '.target == "biscuit" and .source == $source and
-            .compatibility.format == "encore-biscuit-native-ab-v1"' "$receipt" > /dev/null
-          printf 'SOURCE=%s\nRECEIPT_SHA256=%s\n' "$SOURCE" "$RECEIPT_SHA256" >> "$GITHUB_ENV"
+          jq -e --arg source "$SOURCE" --arg operation "$OPERATION" --arg stable "$STABLE_VERSION" --argjson published "$published_stable" '
+            .target == "biscuit" and .source == $source and .compatibility.format == "encore-biscuit-native-ab-v1" and
+            (if $operation == "sign-stable-candidate" or $published then .built_channel == "stable" and .display_version == $stable
+             else .built_channel == "dev" end)' "$receipt" > /dev/null
+          printf 'SOURCE=%s\nRECEIPT_SHA256=%s\nPUBLISHED_STABLE=%s\n' "$SOURCE" "$RECEIPT_SHA256" "$published_stable" >> "$GITHUB_ENV"
           printf 'receipt_sha256=%s\n' "$RECEIPT_SHA256" >> "$GITHUB_OUTPUT"
           if test "$GITHUB_EVENT_NAME" = workflow_run || test "$OPERATION" = deliver-dev; then
             artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts?name=dev-release-plan")
@@ -159,10 +174,9 @@ jobs:
           path: ${{ runner.temp }}/dev-release-plan
           run-id: ${{ steps.candidate.outputs.plan_run }}
           github-token: ${{ github.token }}
-      - name: Download the immutable Stable promotion record
+      - name: Verify the published Stable release before signing a feed
         if: steps.candidate.outputs.receipt_sha256 != '' && env.CHANNEL == 'stable'
         env:
-          STABLE_VERSION: ${{ inputs.stable_version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -171,9 +185,14 @@ jobs:
             exit 1
           fi
           tag="biscuit-v$STABLE_VERSION"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.immutable and (.draft or .prerelease | not)' | grep -Fx true
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern promotion.json --dir "$RUNNER_TEMP/promotion"
-          jq -e --arg tag "$tag" '.tag == $tag' "$RUNNER_TEMP/promotion/promotion.json" >/dev/null
+          release="$RUNNER_TEMP/stable-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$release"
+          jq -e '.immutable == true and .draft == false and .prerelease == false' "$release" >/dev/null
+          if test "$PUBLISHED_STABLE" != true; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern promotion.json --dir "$RUNNER_TEMP/promotion"
+            jq -e --arg tag "$tag" '.tag == $tag' "$RUNNER_TEMP/promotion/promotion.json" >/dev/null
+          fi
+          jq -r '.body // ""' "$release" > "$RUNNER_TEMP/stable-notes.md"
       - name: Sign the receipt and optional feed with the pinned Ed25519 root
         if: steps.candidate.outputs.receipt_sha256 != ''
         env:
@@ -192,7 +211,9 @@ jobs:
           unset PRIVATE_KEY
           printf '%s\n' "$PUBLIC_KEY" > "$RUNNER_TEMP/biscuit-root.pem"
           candidate="$RUNNER_TEMP/candidate"
-          python3 release/pipeline.py sign-receipt "$candidate" --key "$key" --receipt-sha256 "$RECEIPT_SHA256"
+          if test "$PUBLISHED_STABLE" != true; then
+            python3 release/pipeline.py sign-receipt "$candidate" --key "$key" --receipt-sha256 "$RECEIPT_SHA256"
+          fi
           python3 release/pipeline.py verify "$candidate" --public-key "$RUNNER_TEMP/biscuit-root.pem" --receipt-sha256 "$RECEIPT_SHA256"
           case "$CHANNEL" in
             stable|dev)
@@ -201,6 +222,8 @@ jobs:
               notes=()
               if test -f "$RUNNER_TEMP/dev-release-plan/plan.json"; then
                 notes=(--dev-plan "$RUNNER_TEMP/dev-release-plan/plan.json")
+              elif test -f "$RUNNER_TEMP/stable-notes.md"; then
+                notes=(--changelog "$RUNNER_TEMP/stable-notes.md")
               fi
               promotion=()
               if test -f "$RUNNER_TEMP/promotion/promotion.json"; then
@@ -213,10 +236,10 @@ jobs:
             none) ;;
             *) exit 1 ;;
           esac
-          printf 'Signed Biscuit native candidate `%s` from `%s`. Receipt SHA256: `%s`.\n' \
-            "$BUILD_RUN" "$SOURCE" "$RECEIPT_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Signed Biscuit metadata for `%s` from `%s`. Receipt SHA256: `%s`.\n' \
+            "${BUILD_RUN:-$STABLE_VERSION}" "$SOURCE" "$RECEIPT_SHA256" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.candidate.outputs.receipt_sha256 != ''
+        if: steps.candidate.outputs.receipt_sha256 != '' && env.PUBLISHED_STABLE != 'true'
         with:
           name: biscuit-native-signed
           path: ${{ runner.temp }}/candidate

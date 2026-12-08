@@ -106,6 +106,7 @@ class PipelineTests(unittest.TestCase):
             (self.repo / "release" / name).write_text(json.dumps(data))
         # Synthetic histories start before cutover regardless of the live policy.
         (self.repo / "release/dev-trains.json").write_text("{}\n")
+        (self.repo / "release/stable-builds.json").unlink(missing_ok=True)
         shutil.rmtree(self.repo / "release/changelogs", ignore_errors=True)
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.invalid")
@@ -383,7 +384,7 @@ class PipelineTests(unittest.TestCase):
         self.stage(good, "dev", success=False)
 
     def test_biscuit_feed_serves_only_retained_rootfs(self):
-        receipt = {"target": "biscuit", "core_version": "0.1.42", "revision": 1000000041,
+        receipt = {"target": "biscuit", "built_channel": "dev", "core_version": "0.1.42", "revision": 1000000041,
                    "artifact": {"name": "encore-biscuit-arm64-0.1.42.zip", "size": 600, "sha256": "6" * 64},
                    "ota": {"name": "rootfs.tar.gz", "size": 200, "sha256": "2" * 64},
                    "compatibility": {"format": pipeline.ARM64_STARTER, "base_sha256": "1" * 64}}
@@ -545,6 +546,54 @@ class PipelineTests(unittest.TestCase):
             product_versions.check_train_change(next_train, later)
             self.assertEqual(product_versions.product_identity(next_train, target)["version"], "0.10.1-dev.1")
 
+    def test_stable_build_keeps_installed_version_and_has_its_own_revision(self):
+        resolver = self.repo / "release/biscuit_dev.py"
+        resolver.write_text(resolver.read_text().replace(ANCHOR, self.source))
+        target = "android-generic"
+        (self.repo / "release/dev-trains.json").write_text(json.dumps({
+            target: {"base": "0.10.0", "first_revision": 1_000_000_001, "ordering_major": 1}}))
+        self.git("add", "release")
+        self.git("commit", "-qm", "chore(release): open Dev train")
+        old = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "release/stable-builds.json").write_text(json.dumps({
+            "first_revision": 1_000_000_002, "versions": {target: "0.10.1"}}))
+        self.git("add", "release/stable-builds.json")
+        self.git("commit", "-qm", "ci(release): allow Stable builds")
+        source = self.git("rev-parse", "HEAD").strip()
+        self.git("commit", "--allow-empty", "-qm", "docs: advance source")
+        later = self.git("rev-parse", "HEAD").strip()
+
+        def version(sha, *args):
+            return subprocess.check_output([sys.executable, "release/product_versions.py", sha, target, *args],
+                                           cwd=self.repo, text=True).strip()
+
+        self.assertEqual(version(old), "1.0.1000000001 1000000001 0.10.0-dev.1")
+        self.assertEqual(version(source), "1.0.1000000002 1000000002 0.10.0-dev.2")
+        self.assertEqual(version(later), "1.0.1000000004 1000000004 0.10.0-dev.3")
+        self.spec.pop("reservation")
+        self.spec.update(identity="main", stable_version="0.10.1")
+        badging = self.build / "badging"
+        badging.write_text(badging.read_text().replace("versionCode='5'", "versionCode='1000000005'")
+                           .replace("1.2.0-incubator", "0.10.1"))
+        manifest = self.build / "manifest"
+        manifest.write_text(manifest.read_text().replace("1.2.0", "1.0.1000000005"))
+        self.spec_path.write_text(json.dumps({**self.spec, "stable_version": "0.10.2"}))
+        args = ("--output", self.output, "--aapt", self.aapt, "--apksigner", self.signer)
+        self.cli("prepare", self.spec_path, *args, success=False)
+        self.spec_path.write_text(json.dumps(self.spec))
+        self.cli("prepare", self.spec_path, *args)
+        self.sha = pipeline.digest(self.output / "receipt.json")
+        self.cli("sign-receipt", self.output, "--key", self.key, "--receipt-sha256", self.sha)
+        feed = self.build / "built-stable.jws"
+        args = ("--issued", self.now, "--expires", self.now + 3600, "--key", self.key, "--output", feed)
+        self.verified("feed", "--channel", "dev", *args, success=False)
+        self.verified("publish", "--automatic-dev", success=False)
+        self.verified("feed", "--channel", "stable", *args)
+        stable = pipeline.verify_jws(feed, pipeline.ANDROID_FEED_TYPE, self.public)
+        self.assertEqual((stable["display_version"], stable["version"], stable["revision"]), ("0.10.1", "0.10.1", 1000000005))
+        self.assertTrue(stable["url"].endswith("/android-tablet-v0.10.1/app.apk"))
+        self.verified("stage-feed", "--channel", "stable", "--feed", feed, "--site", self.build / "site")
+
     def test_dev_plan_opens_train_even_if_legacy_release_has_the_same_base(self):
         legacy = self.source
         self.git("tag", "android-assistant-r1000000090", legacy)
@@ -690,7 +739,7 @@ class PipelineTests(unittest.TestCase):
         site = self.build / "site"
         receipts = {
             android: self.receipt,
-            biscuit: {"target": biscuit, "backend": "incubator",
+            biscuit: {"target": biscuit, "backend": "incubator", "built_channel": "dev",
                       "artifact": {"name": "seed.zip"}, "ota": {"name": "ota.zip", "size": 200, "sha256": "2" * 64},
                       "compatibility": {"format": pipeline.NATIVE_STARTER, "base_sha256": "1" * 64}},
         }
@@ -836,7 +885,7 @@ class PipelineTests(unittest.TestCase):
 
 class NativeMetadataTests(unittest.TestCase):
     def test_feed_addresses_only_native_ota_on_selected_channel(self):
-        receipt = {"target": "biscuit", "core_version": "0.1.42", "revision": 1000000041,
+        receipt = {"target": "biscuit", "built_channel": "dev", "core_version": "0.1.42", "revision": 1000000041,
                    "artifact": {"name": "encore-biscuit-arm64-0.1.42-native-seed.zip", "size": 600, "sha256": "6" * 64},
                    "ota": {"name": "encore-biscuit-arm64-0.1.42-native-ota.zip", "size": 200, "sha256": "2" * 64},
                    "compatibility": {"format": pipeline.NATIVE_STARTER, "base_sha256": "1" * 64}}
@@ -847,6 +896,11 @@ class NativeMetadataTests(unittest.TestCase):
                 "base_sha256": "1" * 64, "channel": channel, "core_version": "0.1.42", "revision": 1000000041,
                 "url": "https://github.com/farooqu/encore-satellite/releases/download/biscuit-0.1.42/encore-biscuit-arm64-0.1.42-native-ota.zip",
                 "size": 200, "sha256": "2" * 64, "issued": now, "expires": now + 3600})
+        stable = {**receipt, "built_channel": "stable", "display_version": "0.10.0",
+                  "ota": {**receipt["ota"], "name": "encore-biscuit-arm64-0.10.0-native-ota.zip"}}
+        feed = pipeline.metadata(stable, "stable", now, now + 3600)
+        self.assertEqual(feed["display_version"], "0.10.0")
+        self.assertTrue(feed["url"].endswith("/biscuit-v0.10.0/encore-biscuit-arm64-0.10.0-native-ota.zip"))
 
 
 if __name__ == "__main__":

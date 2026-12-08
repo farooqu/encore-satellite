@@ -61,6 +61,7 @@ class ApkUpdatesTest {
         fun signing(signature: Signature) = SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
         val installed = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_META_DATA).apply {
             setLongVersionCode(19)
+            versionName = "0.10.1"
             signingInfo = signing(signature)
         }
         pm.installPackage(installed)
@@ -207,7 +208,7 @@ class ApkUpdatesTest {
             assertEquals(UPDATE_RECONNECT, shadowOf(context).nextStartedService?.action)
             updater.stop()
             updater.start()
-            awaitStatus("Installed Encore ${BuildConfig.CORE_VERSION}")
+            awaitStatus("Installed Encore 0.10.1")
             assertFalse("The replaced APK must not remain pending", install.preferences.contains("pending"))
         } finally {
             updater.stop()

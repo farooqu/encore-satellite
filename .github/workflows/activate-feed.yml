@@ -24,11 +24,11 @@ on:
         options: [android-generic, biscuit]
         default: android-generic
       version:
-        description: Retained Dev version (no tag prefix)
+        description: Retained package version (no tag prefix)
         type: string
         required: true
       stable_version:
-        description: Stable release version holding promotion.json (required for new-train Stable)
+        description: Published Stable release version (required for Stable)
         type: string
       channel:
         description: Stable activation requires explicit promotion
@@ -154,9 +154,13 @@ jobs:
             [[ "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
             stable_tag="$prefix-v$STABLE_VERSION"
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$stable_tag" --jq '.immutable and (.draft or .prerelease | not)' | grep -Fx true
-            gh release download "$stable_tag" --repo "$GITHUB_REPOSITORY" --pattern promotion.json --dir "$RUNNER_TEMP/promotion"
-            jq -e --arg tag "$stable_tag" --arg dev "$tag" '.tag == $tag and .dev_tag == $dev' "$RUNNER_TEMP/promotion/promotion.json" >/dev/null
-            promotion_args=(--promotion "$RUNNER_TEMP/promotion/promotion.json")
+            if test "$VERSION" = "$STABLE_VERSION"; then
+              tag="$stable_tag"
+            else
+              gh release download "$stable_tag" --repo "$GITHUB_REPOSITORY" --pattern promotion.json --dir "$RUNNER_TEMP/promotion"
+              jq -e --arg tag "$stable_tag" --arg dev "$tag" '.tag == $tag and .dev_tag == $dev' "$RUNNER_TEMP/promotion/promotion.json" >/dev/null
+              promotion_args=(--promotion "$RUNNER_TEMP/promotion/promotion.json")
+            fi
           fi
           test -n "$public_key"
           printf '%s\n' "$public_key" > "$RUNNER_TEMP/root.pem"
@@ -167,13 +171,18 @@ jobs:
             gh release view "$STAGING_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -Fx true
             gh release download "$STAGING_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$CHANNEL.jws" --dir "$RUNNER_TEMP/feed"
           fi
-          export CANDIDATE="$RUNNER_TEMP/candidate"
+          export CANDIDATE="$RUNNER_TEMP/candidate" RELEASE_TAG="$tag"
           python3 - <<'PY'
           import json, os, subprocess
           from pathlib import Path
           r = json.loads((Path(os.environ['CANDIDATE']) / 'receipt.json').read_text())
           assert r['target'] == os.environ['TARGET'], 'release target mismatch'
           assert r.get('display_version', r['core_version']) == os.environ['VERSION'], 'release identity mismatch'
+          direct = os.environ['CHANNEL'] == 'stable' and os.environ['STABLE_VERSION'] == os.environ['VERSION']
+          assert r['built_channel'] == ('stable' if direct else 'dev'), 'release build channel mismatch'
+          if direct:
+              tagged = subprocess.check_output(['git', 'rev-parse', f"refs/tags/{os.environ['RELEASE_TAG']}^{{commit}}"], text=True).strip()
+              assert tagged == r['source'], 'Stable tag differs from the recorded source'
           if r['target'] == 'android-generic':
               assert r['compatibility']['certificate_sha256'] == os.environ['EXPECTED_CERTIFICATE'], 'unexpected APK signer'
               if os.environ['SIGNED_FEED_ARTIFACT']:

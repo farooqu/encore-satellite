@@ -255,10 +255,14 @@ def validate_receipt(receipt):
     require(type(receipt["revision"]) is int and 0 < receipt["revision"] <= 2100000000, "invalid revision")
     require(SEMVER.fullmatch(receipt["core_version"]) and re.fullmatch(r"[0-9a-f]{40}", receipt["source"]), "invalid core/source")
     require(receipt["toolchain"].strip() and receipt["recipe"].strip(), "exact toolchain/build recipe required")
-    require(receipt["built_channel"] == "dev", "retain original dev build identity")
+    channel = receipt["built_channel"]
+    require(channel in {"dev", "stable"}, "invalid build channel")
+    if channel == "stable":
+        require("display_version" in receipt and (native_starter(receipt) or receipt.get("identity") == "main"),
+                "Stable builds require a main-derived identity")
     if "display_version" in receipt:
-        require(re.fullmatch(DEV, receipt["display_version"]) and (native_starter(receipt) or receipt.get("identity") == "main"),
-                "invalid Dev display version")
+        require(re.fullmatch(PLAIN if channel == "stable" else DEV, receipt["display_version"])
+                and (native_starter(receipt) or receipt.get("identity") == "main"), "invalid build display version")
     require(receipt["reproduction"] == "byte-identical-reassembly", "repeat-assembly evidence required")
     review = "requires-signed-approval" if native_starter(receipt) else "approved-for-distribution"
     require(receipt["review"] == review, "source/notices/cohort review required")
@@ -304,7 +308,8 @@ def validate_receipt(receipt):
 def validate_source(receipt):
     source = receipt["source"]
     if receipt.get("identity") == "main" or arm64_starter(receipt):
-        expected = product_identity(source, receipt["target"])
+        stable_version = receipt["display_version"] if receipt["built_channel"] == "stable" else None
+        expected = product_identity(source, receipt["target"], stable_version)
         require({"core_version": receipt["core_version"], "revision": receipt["revision"],
                  "version": receipt.get("display_version", receipt["core_version"])} == expected,
                 f"{'Android' if receipt['target'] == 'android-generic' else 'ARM64'} receipt differs from its main-derived identity")
@@ -328,6 +333,8 @@ def validate_source(receipt):
 def prepare(spec, output, aapt="aapt", apksigner="apksigner"):
     starter = spec["target"] == "biscuit"
     main_android = "identity" in spec
+    stable_version = spec.get("stable_version")
+    require(stable_version is None or starter or main_android, "Stable builds require a main-derived identity")
     if main_android:
         require(spec["target"] == "android-generic" and spec["identity"] == "main" and "reservation" not in spec,
                 "Android main identity cannot be combined with a reservation")
@@ -337,7 +344,7 @@ def prepare(spec, output, aapt="aapt", apksigner="apksigner"):
         require(spec.get("format") in {ARM64_STARTER, NATIVE_STARTER} and "reservation" not in spec,
                 "expected ARM64 starter without reservation")
     if starter or main_android:
-        candidate = product_identity(source, spec["target"])
+        candidate = product_identity(source, spec["target"], stable_version)
         core, revision = candidate["core_version"], candidate["revision"]
         require(revision <= 2_100_000_000, "main-derived revision exceeds limit")
     else:
@@ -361,7 +368,7 @@ def prepare(spec, output, aapt="aapt", apksigner="apksigner"):
     archive = buffer.getvalue()
     receipt = {"schema": 1, "repository": REPOSITORY, "target": spec["target"],
                "backend": "incubator", "revision": revision,
-               "core_version": core, "source": source, "built_channel": "dev",
+               "core_version": core, "source": source, "built_channel": "stable" if stable_version is not None else "dev",
                "reproduction": "byte-identical-reassembly",
                "toolchain": spec["toolchain"], "recipe": spec["recipe"], "review": spec["review"],
                "artifact": record(paths["artifact"]), "evidence": record(paths["evidence"]),
@@ -409,11 +416,12 @@ def prepare(spec, output, aapt="aapt", apksigner="apksigner"):
     print(f"Retained {tag(receipt)}; receipt SHA256 {digest(output / 'receipt.json')}; not signed or published")
 
 
-def prepare_native_ci(build, output):
-    version = product_identity(run("git", "rev-parse", "HEAD").decode().strip(), "biscuit")["version"]
+def prepare_native_ci(build, output, stable_version=None):
+    version = product_identity(run("git", "rev-parse", "HEAD").decode().strip(), "biscuit", stable_version)["version"]
     asset = f"encore-biscuit-arm64-{version}"
     seed, ota = f"{asset}-native-seed.zip", f"{asset}-native-ota.zip"
     prepare({"target": "biscuit", "format": NATIVE_STARTER, "review": "requires-signed-approval",
+             "stable_version": stable_version,
              "artifact": str(build / "primary" / seed), "reproduced_artifact": str(build / "repeat" / seed),
              "ota": str(build / "primary" / ota), "reproduced_ota": str(build / "repeat" / ota),
              "evidence": str(build / "evidence.txt"), "toolchain": "pinned in CI workflow and external-input lock",
@@ -495,10 +503,12 @@ def assistant_stable_record(directory, plan, certificate, aapt, apksigner):
 
 def metadata(receipt, channel, issued, expires, *, promotion=None):
     require(channel in {"dev", "stable"}, "invalid channel")
+    stable_build = receipt["built_channel"] == "stable"
+    require(not stable_build or channel == "stable", "Stable builds cannot be published on Dev")
     require(channel != "stable" or "-" not in receipt["core_version"].split("+", 1)[0], "stable cannot advertise a prerelease")
     require(type(issued) is int and type(expires) is int and issued > 0 and 0 < expires - issued <= 7 * 86400, "invalid feed lifetime")
     display = {"display_version": receipt["display_version"]} if "display_version" in receipt else {}
-    if channel == "stable" and display:
+    if channel == "stable" and display and not stable_build:
         require(promotion is not None and all(promotion.get(k) == v for k, v in stable_binding(receipt).items()),
                 "Stable promotion does not bind this retained candidate")
         version = promotion["version"]
@@ -589,7 +599,7 @@ def stage_feed(receipt, feed, public_key, site, channel, now=None, *, promotion=
             if "display_version" in previous:
                 require("display_version" in signed and core_key(signed["display_version"]) > core_key(previous["display_version"]),
                         "feed display version must advance")
-                if channel == "stable":
+                if channel == "stable" and promotion is not None:
                     require(promotion["previous"] == previous["display_version"], "Stable promotion must use the current Stable baseline")
     require(not history.exists(), "feed history is append-only")
     history.parent.mkdir(parents=True, exist_ok=True)
@@ -619,6 +629,7 @@ def planned_changelog(receipt, plan):
 
 
 def publish(directory, receipt, execute, *, automatic_dev=False, dev_plan=None):
+    require(receipt["built_channel"] == "dev", "publish a qualified Stable candidate as an immutable Stable release")
     release_tag = tag(receipt)
     version = receipt.get("display_version", receipt["core_version"])
     title = f"{release_tag} · {version}"
@@ -700,6 +711,7 @@ def main():
     native = commands.add_parser("prepare-native-ci")
     native.add_argument("build", type=Path)
     native.add_argument("--output", type=Path, required=True)
+    native.add_argument("--stable-version")
     android = commands.add_parser("inspect-android", help="verify a signed fresh-install/OTA release APK")
     android.add_argument("apk", type=Path)
     android.add_argument("--revision", required=True, type=int)
@@ -747,7 +759,7 @@ def main():
     if args.command == "prepare":
         prepare(read_json(args.spec), args.output, args.aapt, args.apksigner)
     elif args.command == "prepare-native-ci":
-        prepare_native_ci(args.build, args.output)
+        prepare_native_ci(args.build, args.output, args.stable_version)
     elif args.command == "assistant-stable-record":
         print(canonical(assistant_stable_record(args.directory, read_json(args.plan), args.certificate_sha256, args.aapt, args.apksigner)).decode())
     elif args.command == "inspect-android":
@@ -776,6 +788,7 @@ def main():
             publish(args.directory, receipt, args.execute, automatic_dev=args.automatic_dev,
                     dev_plan=read_json(args.dev_plan) if args.dev_plan else None)
         elif args.command == "stable-record":
+            require(receipt["built_channel"] == "dev", "Stable builds already carry their release identity")
             print(canonical(stable_record(stable_binding(receipt), receipt.get("display_version", ""), read_json(args.plan))).decode())
         elif args.command == "feed":
             feed_type = ARM64_FEED_TYPE if arm64_starter(receipt) else ANDROID_FEED_TYPE

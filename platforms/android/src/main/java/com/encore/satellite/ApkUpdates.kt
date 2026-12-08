@@ -33,7 +33,7 @@ class ApkUpdates(private val context: Context, private val runtime: Runtime, pri
     private var worker: Worker? = null
     private val installed = context.packageManager.getPackageInfo(context.packageName, signingFlags() or PackageManager.GET_META_DATA)
     private val updateTrust = installed.applicationInfo?.metaData
-    private val current = installed.versionName?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+-dev\\.[1-9][0-9]*").matches(it) }
+    private val current = installed.versionName?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-dev\\.[1-9][0-9]*)?").matches(it) }
         ?: BuildConfig.CORE_VERSION
     private val installer = ApkInstall(context)
     private val preferences = installer.preferences

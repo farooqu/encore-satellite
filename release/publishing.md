@@ -75,7 +75,43 @@ APK or rootfs. Legacy clients may show the internal ordering value for the
 first offer, before installing a build that understands the display field.
 Do not lower signed versions or bypass the device's OTA compatibility rules.
 
-### Review and promote Stable
+### Build and release Stable
+
+Build the version users should see installed. `stable-builds.json` selects the
+allowed versions on the exact source commit: Android Display `0.10.1` and
+Biscuit `0.10.0` for the first versioned packages. The Android `0.10.0` pointer
+release is already immutable. Keep `first_revision` fixed: it reserves separate
+updater revisions for Dev and Stable on new sources without changing old
+receipts or the Dev display labels. Android Assistant does not use this path.
+
+1. On protected `main`, dispatch **Android Tablet · Checks and Dev release**
+   with `stable_version=0.10.1`. The owner approves `android-signing`. The run
+   retains `android-stable-signed-<attempt>` with the signed APK, receipts and
+   source kits. For Biscuit, run **Biscuit · Build Dev packages** with
+   `stable_version=0.10.0` and the exact first-parent `source`. It retains the
+   unsigned `biscuit-native-unsigned` candidate. To sign its receipt, run
+   **Biscuit · Sign and deliver Dev** with `operation=sign-stable-candidate`,
+   `stable_version`, `build_run`, `source` and the reviewed `receipt_sha256`.
+   The owner approves in `release-feeds`. Neither build publishes a release.
+2. Verify the candidate with `pipeline.py verify` and qualify the exact signed
+   bytes for fresh install and updates from the previous build. Put all verified
+   candidate files and the reviewed notes in the GitHub release draft with the
+   exact candidate source. For the existing Biscuit `0.10.0` draft, remove the
+   old `promotion.json` and Dev package links when replacing them with the new
+   assets. Re-download and verify the draft assets before publishing an immutable
+   non-prerelease. Do not publish a pointer record for a versioned build.
+3. Run **Android Tablet · Sign Stable OTA** with the published Stable version
+   and receipt hash. For Biscuit, use `operation=sign`, `channel=stable` and the
+   Stable version and receipt hash. Leave `build_run` and `source` blank so the
+   signer reads the immutable release. Both signers use the
+   published release notes and emit `stable.jws` after owner approval.
+4. Stage `stable.jws` for **Release · Update OTA feed**. Set `version` and
+   `stable_version` to the same installed Stable version. Validate with
+   `activate=false`, then request the separate owner approval with
+   `activate=true` and `promote_stable=true`. Verify the live feed before opening
+   the next Dev train for that product.
+
+### Verify and maintain legacy Dev promotions
 
 Run `python3 release/stable_plan.py PRODUCT CANDIDATE_SHA BASELINE_SHA --initial 0.10.0`
 for the first Stable release. For subsequent releases use the last immutable
@@ -225,9 +261,8 @@ USB verification checks that the new version is running and confirmed, that
 the former slot still holds its previous version, and that enrollment survives
 a further reboot. A later ordinary update writes the opposite slot. Do not
 mirror the new version onto both slots; that discards the rollback version.
-After qualification, explicitly select the verified immutable release for the
-initial Stable feed; do not rebuild it. The Dev feed channel and the `-dev.N`
-package label are separate from the signed ordering version.
+After the Dev pilot, build and qualify the [versioned Stable candidate](#build-and-release-stable).
+Attach that exact candidate to the Stable release and select it for the Stable feed.
 
 ## Biscuit ARM64 public dev starter
 
@@ -385,10 +420,9 @@ feed, pass `--changelog path/to/reviewed-notes.md` with the Markdown from the
 exact retained release. Notes are optional, signed with the rest of the entry,
 and excerpted if they exceed 3 KiB. Renewing an entry can add notes without
 changing which bytes it selects. For Stable, use `--channel stable` and the Stable
-output filename; for a new-train candidate add `--promotion promotion.json`.
-Stable rejects prerelease cores, including **0.1.1-dev.1**. Stable promotion signs a new
-entry selecting the same already-reviewed bytes/revision, without rebuilding,
-rewriting the receipt, changing APK identity or relabelling bundle provenance.
+output filename. Add `--promotion promotion.json` only for an existing Stable
+pointer to Dev assets. Stable rejects prerelease core versions such as
+`0.1.1-dev.1`. Feed signing never changes the retained package bytes or receipt.
 Stable can be verified with `activate=false`. Seed Stable only with a
 signature-verified, install-qualified baseline. For the initial selection and
 all later Stable promotions, manually dispatch with `channel=stable`,
@@ -414,15 +448,14 @@ repository checkout. Bootstrap does not create or serve a feed.
 
 After permission to upload the signed entry, put `dev.jws` or `stable.jws` in a
 new draft feed-staging Release. Dispatch **Release · Update OTA feed**
-(`activate-feed.yml`) on main with the
-core version (without the `android-` or `biscuit-` prefix), channel, staging tag
+(`activate-feed.yml`) on main with the retained package version, channel, staging tag
 and receipt hash, initially `activate=false`.
 It requires a published immutable matching artifact, re-downloads/verifies all
 its sources/assets, validates the signed entry against the receipt and root,
 and checks freshness and existing per-channel checkpoints. Stable activation
 requires a manual dispatch with the exact `stable_version` and a target in
-`stable_ota_targets`. The immutable Stable release must contain `promotion.json`
-for the selected build. This leaves `publishing_enabled` off for manual Dev
+`stable_ota_targets`. The immutable Stable release must contain the signed build,
+or `promotion.json` for an existing pointer release. This leaves `publishing_enabled` off for manual Dev
 activation and general manual publication. Automatic Dev activation uses
 `automatic_dev_targets` as before.
 
