@@ -28,12 +28,12 @@ on:
         description: For signing, reviewed unsigned receipt.json SHA256
         type: string
       channel:
-        description: Also sign a feed entry; manual signing never publishes or deploys
+        description: Feed to sign or gate to check; Stable requires owner approval
         type: choice
         options: [none, stable, dev]
         default: none
       stable_version:
-        description: Stable release version holding promotion.json (required for new-train Stable)
+        description: Published Stable release version holding promotion.json (required for Stable signing)
         type: string
 
 permissions:
@@ -76,7 +76,7 @@ jobs:
     if: >-
       !cancelled() && github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
       (github.event_name == 'workflow_dispatch' || needs.eligible-main-build.outputs.eligible == 'true')
-    environment: biscuit-signing
+    environment: ${{ inputs.channel == 'stable' && inputs.operation != 'deliver-dev' && 'biscuit-stable-signing' || 'biscuit-signing' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -92,7 +92,7 @@ jobs:
     steps:
       - name: Confirm environment approval without accessing secrets
         if: inputs.operation == 'check-gate'
-        run: echo 'The biscuit-signing environment released this job. No credentials or candidate accessed.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'The signing environment released this job. No credentials or candidate accessed.' >> "$GITHUB_STEP_SUMMARY"
       # Run only the separately approved signing workflow's code, never check
       # out the input candidate SHA or run code from the candidate artifact.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -142,13 +142,16 @@ jobs:
           run-id: ${{ steps.candidate.outputs.plan_run }}
           github-token: ${{ github.token }}
       - name: Download the immutable Stable promotion record
-        if: steps.candidate.outputs.receipt_sha256 != '' && env.CHANNEL == 'stable' && inputs.stable_version != ''
+        if: steps.candidate.outputs.receipt_sha256 != '' && env.CHANNEL == 'stable'
         env:
           STABLE_VERSION: ${{ inputs.stable_version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! [[ "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::Stable signing requires the published stable_version.'
+            exit 1
+          fi
           tag="biscuit-v$STABLE_VERSION"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.immutable and (.draft or .prerelease | not)' | grep -Fx true
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern promotion.json --dir "$RUNNER_TEMP/promotion"
@@ -156,12 +159,16 @@ jobs:
       - name: Sign the receipt and optional feed with the pinned Ed25519 root
         if: steps.candidate.outputs.receipt_sha256 != ''
         env:
-          PRIVATE_KEY: ${{ secrets.BISCUIT_METADATA_PRIVATE_KEY_PEM }}
+          # Select the secret name first so a missing Stable key cannot fall back to Dev.
+          PRIVATE_KEY: ${{ secrets[env.CHANNEL == 'stable' && 'BISCUIT_STABLE_METADATA_PRIVATE_KEY_PEM' || 'BISCUIT_METADATA_PRIVATE_KEY_PEM'] }}
           PUBLIC_KEY: ${{ vars.BISCUIT_METADATA_PUBLIC_KEY_PEM }}
         run: |
           set -euo pipefail
           umask 077
-          test -n "$PRIVATE_KEY" && test -n "$PUBLIC_KEY"
+          if [[ -z "$PRIVATE_KEY" || -z "$PUBLIC_KEY" ]]; then
+            echo '::error::Provision the metadata key and public key in the selected signing environment.'
+            exit 1
+          fi
           key=$(mktemp "$RUNNER_TEMP/biscuit-key.XXXXXX")
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$key"

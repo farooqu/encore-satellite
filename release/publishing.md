@@ -106,9 +106,12 @@ a reviewed JSON map of SHA to `none`, `patch`, `minor` or `major` for this produ
    with `stable_version` and the reviewed `receipt_sha256`. The owner approves
    signing in `android-signing`. The workflow verifies the immutable releases
    and signs `stable.jws` with the published Stable notes. It does not publish
-   a release or activate a feed. For Biscuit, the protected signer accepts
-   `channel=stable` and `stable_version`. You can also sign either target
-   offline with `pipeline.py feed --channel stable --promotion promotion.json`.
+   a release or activate a feed. For Biscuit, run **Biscuit · Sign and deliver
+   Dev** with `operation=sign`, `channel=stable`, `stable_version`, `build_run`,
+   `source` and `receipt_sha256`. The owner approves in `biscuit-stable-signing`.
+   The workflow uploads `stable.jws` in `biscuit-native-signed-feed` without
+   publishing or activating it. You can also sign either target offline with
+   `pipeline.py feed --channel stable --promotion promotion.json`.
    Stage the signed file with **Release · Update OTA feed**: use the retained
    Dev label as `version` and the Stable label as `stable_version`. Start with
    validation only. Activation still requires the protected environment and
@@ -184,6 +187,16 @@ Restrict the environment to exact `main` and disable administrator deployment
 bypass. `operation=check-gate` exercises the environment without checkout,
 download or secret access. Use `operation=sign` for a reviewed manual pilot.
 
+For Stable, set up a separate `biscuit-stable-signing` environment. Restrict
+deployment to the `main` branch, disable administrator bypass, and make the
+repository owner the only required reviewer. Allow the owner to approve runs
+they start. Set `BISCUIT_STABLE_METADATA_PRIVATE_KEY_PEM` as an environment
+secret using the same private key as Dev, and set
+`BISCUIT_METADATA_PUBLIC_KEY_PEM` as an environment variable. Do not set the
+Stable secret at repository scope. A missing Stable key stops the job rather
+than using the Dev secret. Use `operation=check-gate` and `channel=stable` to
+verify that GitHub requests owner approval without accessing either key.
+
 The pilot uses an owner-approved solo trust model: append-only `main`, owner
 review in Amp before direct pushes, and verified commits. The owner approved
 unattended key use under these constraints. This is not independent review or
@@ -193,8 +206,7 @@ and independent approval or move signing to a separately controlled repository
 or service.
 
 The signing job never runs candidate code. It uploads `biscuit-native-signed`
-with the seed, OTA and signed receipt. Select `none` to sign without a feed or
-`stable` to prepare a separate feed artifact for manual promotion. With
+with the seed, OTA and signed receipt. Select `none` to sign without a feed. With
 publishing armed, a successful main-push release build containing the unsigned
 native artifact queues the protected signer automatically, for Dev only.
 Check-only runs and manual rebuilds do not queue signing. After successful
@@ -456,7 +468,7 @@ GitHub permissions, protected-key signing, Pages propagation or device behavior.
 python3 -m unittest discover -s release -p 'test_*.py' -v
 python3 release/check.py --base origin/main --head HEAD
 go test ./platforms/linuxupdate ./platforms/android/update
-actionlint .github/workflows/biscuit-arm64-dev.yml .github/workflows/retain-release.yml .github/workflows/activate-feed.yml .github/workflows/android.yml .github/workflows/android-stable.yml
+actionlint .github/workflows/biscuit-arm64-dev.yml .github/workflows/biscuit-sign.yml .github/workflows/retain-release.yml .github/workflows/activate-feed.yml .github/workflows/android.yml .github/workflows/android-stable.yml
 ```
 
 Tests use disposable metadata keys, isolated synthetic Git repositories and
