@@ -120,11 +120,12 @@ Configure unattended Dev and credentials only through the signing setup owner:
   query or fragment. A different embedded base requires a new immutable build.
 - `ANDROID_METADATA_KEY_PEM` signs feed entries. Use the existing Ed25519
   key that matches the embedded public root. The APK keystore cannot replace
-  it. Provision it in `android-dev-signing` for unattended Dev only when
-  authorized, and leave Android out of `automatic_dev_targets` until ready.
-  For [manual Stable builds and feed signing](publishing.md#build-and-release-stable),
-  provision the same key in the protected `android-signing` environment.
-  Keep recoverable, access-controlled key backups.
+  it. Provision it in `android-dev-signing` and leave Android out of
+  `automatic_dev_targets` until ready for unattended Dev. Both
+  [manual Stable builds and feed signing](publishing.md#build-and-release-stable)
+  use that same signer only after the owner approves in `android-signing`.
+  No copy of the metadata key is needed in `android-signing`. Keep recoverable,
+  access-controlled key backups.
 
 Local release builds use `ENCORE_KEYSTORE` (absolute file path),
 `ENCORE_STORE_PASSWORD`, `ENCORE_KEY_ALIAS`, `ENCORE_KEY_PASSWORD`,

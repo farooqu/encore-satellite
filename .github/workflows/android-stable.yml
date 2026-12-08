@@ -17,9 +17,19 @@ permissions:
   contents: read
 
 jobs:
-  sign:
+  approve:
     if: github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected
     environment: android-signing
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record approval without accessing signing credentials
+        run: echo 'The owner approved signing the Android Stable feed.' >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    needs: approve
+    environment: android-dev-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -75,7 +85,7 @@ jobs:
           set -euo pipefail
           umask 077
           if test -z "$PRIVATE_KEY"; then
-            echo '::error::Provision ANDROID_METADATA_KEY_PEM in the protected android-signing environment.'
+            echo '::error::ANDROID_METADATA_KEY_PEM is missing from android-dev-signing.'
             exit 1
           fi
           key=$(mktemp "$RUNNER_TEMP/android-key.XXXXXX")

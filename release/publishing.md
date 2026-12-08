@@ -85,8 +85,9 @@ updater revisions for Dev and Stable on new sources without changing old
 receipts or the Dev display labels. Android Assistant does not use this path.
 
 1. On protected `main`, dispatch **Android Tablet · Checks and Dev release**
-   with `stable_version=0.10.1`. The owner approves `android-signing`. The run
-   retains `android-stable-signed-<attempt>` with the signed APK, receipts and
+   with `stable_version=0.10.1`. The owner approves `android-signing` before
+   the build can use the existing `android-dev-signing` keys. The run retains
+   `android-stable-signed-<attempt>` with the signed APK, receipts and
    source kits. For Biscuit, run **Biscuit · Build Dev packages** with
    `stable_version=0.10.0` and the exact first-parent `source`. It retains the
    unsigned `biscuit-native-unsigned` candidate. To sign its receipt, run
@@ -101,10 +102,11 @@ receipts or the Dev display labels. Android Assistant does not use this path.
    assets. Re-download and verify the draft assets before publishing an immutable
    non-prerelease. Do not publish a pointer record for a versioned build.
 3. Run **Android Tablet · Sign Stable OTA** with the published Stable version
-   and receipt hash. For Biscuit, use `operation=sign`, `channel=stable` and the
-   Stable version and receipt hash. Leave `build_run` and `source` blank so the
-   signer reads the immutable release. Both signers use the
-   published release notes and emit `stable.jws` after owner approval.
+   and receipt hash. The owner approves in `android-signing` before the signer
+   uses the existing metadata key. For Biscuit, use `operation=sign`,
+   `channel=stable`, the Stable version and receipt hash. Leave `build_run` and
+   `source` blank so the signer reads the immutable release. Both signers use
+   the published release notes and emit `stable.jws` after owner approval.
 4. Stage `stable.jws` for **Release · Update OTA feed**. Set `version` and
    `stable_version` to the same installed Stable version. Validate with
    `activate=false`, then request the separate owner approval with

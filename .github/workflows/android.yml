@@ -2,6 +2,7 @@ name: Android Tablet · Checks and Dev release
 run-name: >-
   ${{ github.event_name == 'workflow_run' && format('Automatic Dev · {0}', github.event.workflow_run.head_sha) ||
       github.event_name == 'pull_request' && format('PR #{0} · APK checks', github.event.pull_request.number) ||
+      github.event_name == 'workflow_dispatch' && inputs.stable_version != '' && format('Manual · Stable APK {0}', inputs.stable_version) ||
       github.event_name == 'workflow_dispatch' && inputs.signed_candidate && 'Manual · Signed APK candidate' ||
       format('APK checks · {0}', github.ref_name) }}
 
@@ -160,11 +161,23 @@ jobs:
             --revision "$ENCORE_VERSION_CODE" --version "$ENCORE_VERSION_NAME" --certificate-sha256 "$cert"
           python3 release/android_dev.py devices/android-generic/app/build/outputs/apk/release/app-release.apk
 
-  signed-candidate:
+  approve-stable:
     needs: check
-    if: needs.check.outputs.revision != ''
-    # Automatic Dev and the existing reviewed manual candidate use different environments.
-    environment: ${{ github.event_name == 'workflow_run' && 'android-dev-signing' || 'android-signing' }}
+    if: github.event_name == 'workflow_dispatch' && inputs.stable_version != '' && needs.check.outputs.revision != ''
+    environment: android-signing
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record approval without accessing signing credentials
+        run: echo 'The owner approved the Android Stable candidate.' >> "$GITHUB_STEP_SUMMARY"
+
+  signed-candidate:
+    needs: [check, approve-stable]
+    if: >-
+      !cancelled() && needs.check.result == 'success' && needs.check.outputs.revision != '' &&
+      (inputs.stable_version == '' || needs.approve-stable.result == 'success')
+    environment: ${{ (github.event_name == 'workflow_run' || inputs.stable_version != '') && 'android-dev-signing' || 'android-signing' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -288,7 +301,10 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          test -n "$PRIVATE_KEY"
+          if test -z "$PRIVATE_KEY"; then
+            echo '::error::ANDROID_METADATA_KEY_PEM is missing from android-dev-signing.'
+            exit 1
+          fi
           key=$(mktemp "$RUNNER_TEMP/android-key.XXXXXX")
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$PRIVATE_KEY" > "$key"
