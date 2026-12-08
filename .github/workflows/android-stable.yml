@@ -1,0 +1,91 @@
+name: Android Tablet · Sign Stable OTA
+run-name: Sign Android Stable ${{ inputs.stable_version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      stable_version:
+        description: Published immutable Android Stable version (for example, 0.10.0)
+        type: string
+        required: true
+      receipt_sha256:
+        description: Reviewed SHA-256 of the retained Dev receipt.json
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: android-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STABLE_VERSION: ${{ inputs.stable_version }}
+      RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
+      PUBLIC_KEY: ${{ vars.ANDROID_METADATA_PUBLIC_KEY_PEM }}
+      CERTIFICATE: ${{ vars.ANDROID_CERTIFICATE_SHA256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the selected release and its retained Android APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$STABLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$CERTIFICATE" =~ ^[0-9a-f]{64}$ && -n "$PUBLIC_KEY" ]]
+          stable_tag="android-tablet-v$STABLE_VERSION"
+          release="$RUNNER_TEMP/stable-release.json"
+          promotion="$RUNNER_TEMP/promotion.json"
+          candidate="$RUNNER_TEMP/candidate"
+          root="$RUNNER_TEMP/android-root.pem"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$stable_tag" > "$release"
+          jq -e '.immutable == true and .draft == false and .prerelease == false' "$release" >/dev/null
+          gh release download "$stable_tag" --repo "$GITHUB_REPOSITORY" --pattern promotion.json --output "$promotion"
+          dev_tag=$(jq -er --arg tag "$stable_tag" --arg version "$STABLE_VERSION" --arg hash "$RECEIPT_SHA256" \
+            'select(.target == "android-generic" and .tag == $tag and .version == $version and .receipt_sha256 == $hash) | .dev_tag' "$promotion")
+          [[ "$dev_tag" =~ ^android-tablet-v[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*$ ]]
+          source=$(jq -er '.source' "$promotion")
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          git rev-list --first-parent HEAD | grep -Fx "$source" >/dev/null
+          test "$(git rev-parse "refs/tags/$stable_tag^{commit}")" = "$source"
+          test "$(git rev-parse "refs/tags/$dev_tag^{commit}")" = "$source"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$dev_tag" --jq '.immutable == true and .draft == false and .prerelease == true' | grep -Fx true
+          gh release download "$dev_tag" --repo "$GITHUB_REPOSITORY" --dir "$candidate"
+          jq -e --arg source "$source" --arg cert "$CERTIFICATE" --arg version "${dev_tag#android-tablet-v}" \
+            '.target == "android-generic" and .identity == "main" and .source == $source and .display_version == $version and .compatibility.certificate_sha256 == $cert' \
+            "$candidate/receipt.json" >/dev/null
+          printf '%s\n' "$PUBLIC_KEY" > "$root"
+          python3 release/pipeline.py verify "$candidate" --public-key "$root" --receipt-sha256 "$RECEIPT_SHA256"
+          jq -r '.body // ""' "$release" > "$RUNNER_TEMP/stable-notes.md"
+      - name: Sign the Stable feed with the Android OTA key
+        env:
+          PRIVATE_KEY: ${{ secrets.ANDROID_METADATA_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if test -z "$PRIVATE_KEY"; then
+            echo '::error::Provision ANDROID_METADATA_KEY_PEM in the protected android-signing environment.'
+            exit 1
+          fi
+          key=$(mktemp "$RUNNER_TEMP/android-key.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$PRIVATE_KEY" > "$key"
+          unset PRIVATE_KEY
+          root="$RUNNER_TEMP/android-root.pem"
+          cmp -s <(openssl pkey -in "$key" -pubout -outform DER) <(openssl pkey -pubin -in "$root" -pubout -outform DER)
+          issued=$(date +%s)
+          python3 release/pipeline.py feed "$RUNNER_TEMP/candidate" --key "$key" --public-key "$root" \
+            --receipt-sha256 "$RECEIPT_SHA256" --channel stable --promotion "$RUNNER_TEMP/promotion.json" \
+            --changelog "$RUNNER_TEMP/stable-notes.md" --issued "$issued" \
+            --expires "$((issued + 604800))" --output "$RUNNER_TEMP/stable.jws"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e28b4886f43607fa02 # v4
+        with:
+          name: android-stable-feed-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stable.jws
+          if-no-files-found: error

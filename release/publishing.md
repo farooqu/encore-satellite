@@ -102,12 +102,17 @@ a reviewed JSON map of SHA to `none`, `patch`, `minor` or `major` for this produ
    same product title prefixes (`Android`, `Biscuit ARM64`, `Encore Satellite
    Assistant`). Do not rebuild or rename an APK or ZIP. Its installed label
    remains the embedded Dev label; Stable is a release/offer label.
-3. For Tablet or Biscuit, sign with `pipeline.py feed --channel stable
-   --promotion promotion.json` (Biscuit's protected signer also accepts
-   `channel=stable` and `stable_version`). Stage with **Release · Update OTA feed**:
-   use the retained Dev label as `version` and the Stable label as
-   `stable_version`. Start with validation only; activation still requires the
-   protected environment and explicit approval. Assistant has no feed.
+3. For Tablet, run **Android Tablet · Sign Stable OTA** on protected `main`
+   with `stable_version` and the reviewed `receipt_sha256`. The owner approves
+   signing in `android-signing`. The workflow verifies the immutable releases
+   and signs `stable.jws` with the published Stable notes. It does not publish
+   a release or activate a feed. For Biscuit, the protected signer accepts
+   `channel=stable` and `stable_version`. You can also sign either target
+   offline with `pipeline.py feed --channel stable --promotion promotion.json`.
+   Stage the signed file with **Release · Update OTA feed**: use the retained
+   Dev label as `version` and the Stable label as `stable_version`. Start with
+   validation only. Activation still requires the protected environment and
+   explicit approval. Assistant has no feed.
 4. Only when that product's Stable publication (and feed activation, if any)
    succeeds, record the preview's `next_dev_base` and the housekeeping commit's
    new `first_revision` in `dev-trains.json`. Keep `ordering_major` unchanged.
@@ -451,7 +456,7 @@ GitHub permissions, protected-key signing, Pages propagation or device behavior.
 python3 -m unittest discover -s release -p 'test_*.py' -v
 python3 release/check.py --base origin/main --head HEAD
 go test ./platforms/linuxupdate ./platforms/android/update
-actionlint .github/workflows/biscuit-arm64-dev.yml .github/workflows/retain-release.yml .github/workflows/activate-feed.yml .github/workflows/android.yml
+actionlint .github/workflows/biscuit-arm64-dev.yml .github/workflows/retain-release.yml .github/workflows/activate-feed.yml .github/workflows/android.yml .github/workflows/android-stable.yml
 ```
 
 Tests use disposable metadata keys, isolated synthetic Git repositories and

@@ -118,11 +118,13 @@ Configure unattended Dev and credentials only through the signing setup owner:
   the installed updater reads.
 - Set `ANDROID_UPDATE_BASE_URL` to the intended direct HTTPS feed base, without
   query or fragment. A different embedded base requires a new immutable build.
-- The separate `ANDROID_METADATA_KEY_PEM` secret is for automatic Dev only if
-  online custody of that Ed25519 key is authorized and provisioned. It must match
-  the embedded public root; the APK keystore cannot substitute for it. Leave
-  Android out of `automatic_dev_targets` until this is ready. Keep recoverable,
-  access-controlled key backups.
+- `ANDROID_METADATA_KEY_PEM` signs feed entries. Use the existing Ed25519
+  key that matches the embedded public root. The APK keystore cannot replace
+  it. Provision it in `android-dev-signing` for unattended Dev only when
+  authorized, and leave Android out of `automatic_dev_targets` until ready.
+  For the [manual Stable signer](publishing.md#review-and-promote-stable),
+  provision the same key in the protected `android-signing` environment.
+  Keep recoverable, access-controlled key backups.
 
 Local release builds use `ENCORE_KEYSTORE` (absolute file path),
 `ENCORE_STORE_PASSWORD`, `ENCORE_KEY_ALIAS`, `ENCORE_KEY_PASSWORD`,
