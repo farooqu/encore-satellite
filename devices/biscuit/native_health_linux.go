@@ -65,7 +65,7 @@ func RunNativeManagement(ctx context.Context, cfg Config) error {
 	if ip == nil || len(iface.HardwareAddr) != 6 {
 		return errors.New("management-only runtime requires configured Wi-Fi")
 	}
-	m, err := newManagement()
+	m, err := newManagement(ctx)
 	if err != nil {
 		return err
 	}

@@ -468,6 +468,20 @@ class RootfsTests(unittest.TestCase):
             self.assertEqual(t.extractfile("usr/local/sbin/usb-rescue").read(), (HERE / "usb-rescue").read_bytes())
             self.assertTrue(set(obsolete).isdisjoint(t.getnames()))
 
+    def test_only_native_dev_opens_firewall_for_debug_listener(self):
+        base = gzip.compress(b"\0" * 1024)
+        for native, version, want in ((True, "0.10.0-dev.69", True), (True, "0.10.0", False),
+                                      (False, "0.10.0-dev.69", False)):
+            with self.subTest(native=native, version=version):
+                enabled = starter_build.debug_ssh_enabled(native, version)
+                self.assertEqual(enabled, want)
+                packed = starter_build.starter_rootfs(base, {}, debug_ssh=enabled)
+                with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as t:
+                    firewall = t.extractfile("usr/local/sbin/encore-firewall").read()
+                self.assertEqual(firewall.count(b"--dport 22 "), int(want))
+                if want:
+                    self.assertIn(b'-A INPUT -i wlan0 -p tcp --dport 22 -j ACCEPT', firewall)
+
     def test_starter_replaces_legacy_sendspin_with_verified_arm64_and_notices(self):
         elf = bytearray(176)
         elf[:6] = b"\x7fELF\x02\x01"

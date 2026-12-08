@@ -65,7 +65,7 @@ func TestOTAManagementProbeRequiresAuthenticatedFirmwareState(t *testing.T) {
 		{"wrong key", "dev.16", "management_handshake_failed", true, false, otherKey, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, err := newManagement()
+			m, err := newManagement(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +106,7 @@ func TestOTAManagementProbeRequiresAuthenticatedFirmwareState(t *testing.T) {
 // Exercise the production encrypted endpoint, including its combined listing
 // and actual Action dispatch. Only the radio, network adapter and PCM are fake.
 func TestLinuxManagementEncryptedAPI(t *testing.T) {
-	m, err := newManagement()
+	m, err := newManagement(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ listing:
 			break listing
 		}
 	}
-	if len(actions) != 4 || actions["wifi_cancel"] == 0 || entities["bluetooth_proxy"] == 0 || entities["sendspin"] == 0 || entities["wifi_ssid"] == 0 || entities["wifi_change_status"] == 0 {
+	if actions["wifi_cancel"] == 0 || entities["bluetooth_proxy"] == 0 || entities["sendspin"] == 0 || entities["wifi_ssid"] == 0 || entities["wifi_change_status"] == 0 {
 		t.Fatalf("incomplete combined listing: actions=%v entities=%v", actions, entities)
 	}
 	call := func(name string, args ...*api.ExecuteServiceArgument) *api.ExecuteServiceResponse {
@@ -165,6 +165,14 @@ listing:
 				}
 				return r
 			}
+		}
+	}
+	if actions["debug_ssh_open"] != 0 {
+		if r := call("debug_ssh_open", &api.ExecuteServiceArgument{String_: "not a public key"}); r.Success || r.ErrorMessage != "provide one plain ssh-ed25519 public key" {
+			t.Fatalf("invalid debug SSH key response: %v", r)
+		}
+		if r := call("debug_ssh_close"); !r.Success {
+			t.Fatalf("closing an unopened debug SSH window: %v", r)
 		}
 	}
 	if r := call("wifi_cancel"); r.Success {
@@ -210,7 +218,7 @@ listing:
 }
 
 func TestLinuxManagementWithoutOptionalServices(t *testing.T) {
-	m, err := newManagement()
+	m, err := newManagement(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

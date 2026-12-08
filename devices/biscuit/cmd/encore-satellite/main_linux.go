@@ -11,7 +11,15 @@ import (
 	"github.com/farooqu/encore-satellite/devices/biscuit"
 )
 
+var debugWorker func() error
+
 func main() {
+	if debugWorker != nil && len(os.Args) == 2 && os.Args[1] == "--debug-ssh-worker" {
+		if err := debugWorker(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if len(os.Args) == 3 && os.Args[1] == "--boot-log" {

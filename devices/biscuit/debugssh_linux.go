@@ -1,0 +1,300 @@
+//go:build biscuitdevssh
+
+package biscuit
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	esphome "github.com/ygelfand/go-esphome-device"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	debugSSHWindow = 15 * time.Minute
+	debugSSHUser   = "diagnostics"
+	debugSSHUID    = 65534 // No shell, supplementary groups, or writable home.
+	debugHostKey   = "/data/encore/debug-ssh-host.seed"
+)
+
+type debugSSHConfig struct {
+	HostSeed  []byte
+	UserKey   []byte
+	Report    string
+	Remaining time.Duration
+}
+
+func init() { debugSSHActions = devDebugSSHActions }
+
+func devDebugSSHActions(ctx context.Context) []*esphome.Action {
+	var mu sync.Mutex
+	var cancel context.CancelFunc
+	var done chan struct{}
+	return []*esphome.Action{
+		{Name: "debug_ssh_open", Description: "Open 15 minutes of diagnostics-only SSH with one Ed25519 public key", Answers: true,
+			Args: []esphome.Arg{{Name: "public_key", Type: esphome.ArgString}}, Run: func(c esphome.Call) (any, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if done != nil {
+					select {
+					case <-done:
+					default:
+						return nil, errors.New("debug SSH is already open; close it before changing the key")
+					}
+				}
+				key, err := debugUserKey(c.String("public_key"))
+				if err != nil {
+					return nil, err
+				}
+				window, stop := context.WithTimeout(ctx, debugSSHWindow)
+				finished, info, err := startDebugSSH(window, key)
+				if err != nil {
+					stop()
+					return nil, err
+				}
+				cancel, done = stop, finished
+				return info, nil
+			}},
+		{Name: "debug_ssh_close", Description: "Close the diagnostics SSH window and disconnect its clients", Answers: true,
+			Run: func(esphome.Call) (any, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if done != nil {
+					cancel()
+					<-done
+					done = nil
+				}
+				return map[string]bool{"closed": true}, nil
+			}},
+	}
+}
+
+func debugUserKey(line string) (ssh.PublicKey, error) {
+	if len(line) <= 1024 && !strings.ContainsAny(strings.TrimSpace(line), "\r\n") {
+		key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
+		if err == nil && key.Type() == ssh.KeyAlgoED25519 && len(options) == 0 && len(bytes.TrimSpace(rest)) == 0 {
+			return key, nil
+		}
+	}
+	return nil, errors.New("provide one plain ssh-ed25519 public key")
+}
+
+func startDebugSSH(ctx context.Context, key ssh.PublicKey) (chan struct{}, map[string]any, error) {
+	ip := wlanIPv4()
+	if ip == nil {
+		return nil, nil, errors.New("debug SSH requires a Wi-Fi IPv4 address")
+	}
+	seed, err := debugHostSeed()
+	if err != nil {
+		return nil, nil, errors.New("debug SSH host key unavailable")
+	}
+	report := debugSnapshot()
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: 22})
+	if err != nil {
+		return nil, nil, errors.New("could not open debug SSH listener")
+	}
+	defer l.Close()
+	fd, err := l.File()
+	if err != nil {
+		return nil, nil, errors.New("could not pass debug SSH listener")
+	}
+	defer fd.Close()
+	deadline, _ := ctx.Deadline()
+	payload, err := json.Marshal(debugSSHConfig{HostSeed: seed, UserKey: key.Marshal(), Report: report, Remaining: time.Until(deadline)})
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", "--debug-ssh-worker")
+	cmd.ExtraFiles = []*os.File{fd}
+	cmd.Stdin = bytes.NewReader(payload)
+	cmd.Env = []string{}
+	cmd.Dir = "/"
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: debugSSHUID, Gid: debugSSHUID},
+		Pdeathsig:  syscall.SIGKILL,
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, errors.New("could not start unprivileged debug SSH worker")
+	}
+	finished := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(finished)
+	}()
+	host, _ := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed))
+	return finished, map[string]any{
+		"address": ip.String(), "port": 22, "user": debugSSHUser, "command": "diagnose",
+		"expires_at": deadline.UTC().Format(time.RFC3339), "host_key": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host.PublicKey()))),
+		"host_fingerprint": ssh.FingerprintSHA256(host.PublicKey()),
+	}, nil
+}
+
+func debugHostSeed() ([]byte, error) {
+	// The data directory is verified root-owned and 0700 before boot starts the app.
+	seed, err := os.ReadFile(debugHostKey)
+	if err == nil && len(seed) == ed25519.SeedSize {
+		return seed, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("invalid debug SSH host key")
+	}
+	seed = make([]byte, ed25519.SeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(debugHostKey, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, err
+	}
+	_, err = f.Write(seed)
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err != nil {
+		_ = os.Remove(debugHostKey)
+		return nil, err
+	}
+	return seed, nil
+}
+
+var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|\b[0-9]+-0039\b`)
+
+func debugSnapshot() string {
+	var b strings.Builder
+	for _, path := range []string{"/proc/sys/kernel/osrelease", "/run/encore/slot", "/etc/encore-display-version"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			data = []byte("unavailable")
+		}
+		fmt.Fprintf(&b, "%s: %s\n", path, strings.TrimSpace(string(data)))
+	}
+	devices, _ := filepath.Glob("/sys/bus/i2c/devices/*-0039")
+	for _, device := range devices {
+		driver, _ := os.Readlink(filepath.Join(device, "driver"))
+		_, err := os.Stat(filepath.Join(device, "als_measurement"))
+		fmt.Fprintf(&b, "%s driver=%q als_measurement=%t\n", filepath.Base(device), driver, err == nil)
+	}
+	if len(devices) == 0 {
+		b.WriteString("no I2C device at address 0x39\n")
+	}
+	log := make([]byte, 256<<10)
+	// SYSLOG_ACTION_READ_ALL snapshots the kernel ring without consuming it.
+	n, err := unix.Klogctl(3, log)
+	if err != nil {
+		b.WriteString("kernel log unavailable\n")
+	} else {
+		var matches []string
+		for _, line := range strings.Split(string(log[:n]), "\n") {
+			if len(line) <= 512 && debugProbeLine.MatchString(line) {
+				matches = append(matches, line)
+			}
+		}
+		for _, line := range matches[max(0, len(matches)-40):] {
+			fmt.Fprintln(&b, line)
+		}
+	}
+	return b.String()
+}
+
+// RunDebugSSHWorker runs only in the child started by the paired API. The
+// worker has no shell and receives only a listener, keys, and a fixed report.
+func RunDebugSSHWorker() error {
+	if os.Getuid() != debugSSHUID || os.Geteuid() != debugSSHUID || os.Getgid() != debugSSHUID || os.Getegid() != debugSSHUID {
+		return errors.New("debug SSH worker must run unprivileged")
+	}
+	var input debugSSHConfig
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 64<<10)).Decode(&input); err != nil || len(input.HostSeed) != ed25519.SeedSize ||
+		input.Remaining <= 0 || input.Remaining > debugSSHWindow {
+		return errors.New("invalid debug SSH worker input")
+	}
+	// Bound the child's lifetime independently of the parent's timer.
+	timer := time.AfterFunc(input.Remaining, func() { os.Exit(0) })
+	defer timer.Stop()
+	key, err := ssh.ParsePublicKey(input.UserKey)
+	if err != nil || key.Type() != ssh.KeyAlgoED25519 {
+		return errors.New("invalid debug SSH worker key")
+	}
+	host, _ := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(input.HostSeed))
+	fd := os.NewFile(3, "debug SSH listener")
+	l, err := net.FileListener(fd)
+	fd.Close()
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	return serveDebugSSH(l, host, key, input.Report)
+}
+
+func serveDebugSSH(l net.Listener, host ssh.Signer, key ssh.PublicKey, report string) error {
+	allowed := key.Marshal()
+	config := &ssh.ServerConfig{
+		MaxAuthTries:            2,
+		PublicKeyAuthAlgorithms: []string{ssh.KeyAlgoED25519},
+		PublicKeyCallback: func(conn ssh.ConnMetadata, offered ssh.PublicKey) (*ssh.Permissions, error) {
+			if conn.User() != debugSSHUser || subtle.ConstantTimeCompare(allowed, offered.Marshal()) != 1 {
+				return nil, errors.New("debug SSH key rejected")
+			}
+			return nil, nil
+		},
+	}
+	config.AddHostKey(host)
+	slots := make(chan struct{}, 4)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		select {
+		case slots <- struct{}{}:
+			go func() {
+				defer func() { <-slots; c.Close() }()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				conn, channels, requests, err := ssh.NewServerConn(c, config)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				go ssh.DiscardRequests(requests)
+				for incoming := range channels {
+					if incoming.ChannelType() != "session" {
+						_ = incoming.Reject(ssh.Prohibited, "debug SSH does not forward connections")
+						continue
+					}
+					ch, requests, err := incoming.Accept()
+					if err != nil {
+						return
+					}
+					defer ch.Close()
+					for req := range requests {
+						var exec struct{ Command string }
+						ok := req.Type == "exec" && ssh.Unmarshal(req.Payload, &exec) == nil && exec.Command == "diagnose"
+						_ = req.Reply(ok, nil)
+						if ok {
+							_, _ = io.WriteString(ch, report)
+							_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{}))
+							return
+						}
+					}
+					return
+				}
+			}()
+		default:
+			c.Close()
+		}
+	}
+}

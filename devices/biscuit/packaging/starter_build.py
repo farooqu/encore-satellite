@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import zipfile
@@ -16,6 +17,10 @@ from starter_install import BASE_SHA, CA_SHA, DTB_SHA, FORMAT, IMAGE_SHA, boot_c
 
 SENDSPIN = ROOT / "platforms/linuxsendspin"
 SENDSPIN_LICENSES = "usr/share/licenses/encore/sendspin/"
+
+
+def debug_ssh_enabled(native, version):
+    return native and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+", version) is not None
 
 
 def native_payloads(output, image, dtb, header, busybox, fpga, runtime, verifier, core, revision, lock_sha):
@@ -38,7 +43,7 @@ def native_payloads(output, image, dtb, header, busybox, fpga, runtime, verifier
                 out.writestr(zipfile.ZipInfo(file), data)
 
 
-def starter_rootfs(base, binaries, version=None, ca=None, *, locked=False, sendspin=None, display=None):
+def starter_rootfs(base, binaries, version=None, ca=None, *, locked=False, sendspin=None, display=None, debug_ssh=False):
     files = {
         **{"usr/local/bin/" + name: (data, 0o755) for name, data in binaries.items()},
         "etc/encore-base": ((FORMAT + "\n").encode(), 0o644),
@@ -67,6 +72,13 @@ def starter_rootfs(base, binaries, version=None, ca=None, *, locked=False, sends
                            ("slotctl", "slotctl"), ("health", "encore-health"),
                            ("network", "encore-network"), ("firewall", "encore-firewall")):
         files["usr/local/sbin/" + target] = ((HERE / source).read_bytes(), 0o755)
+    if debug_ssh:
+        # IPv4 only, through wlan0. The app opens no listener until an encrypted action.
+        path = "usr/local/sbin/encore-firewall"
+        firewall = files[path][0]
+        files[path] = (firewall.replace(b'if [ "$1" = 4 ]; then\n    cat <<\'EOF\'\n',
+                                       b'if [ "$1" = 4 ]; then\n    cat <<\'EOF\'\n'
+                                       b'-A INPUT -i wlan0 -p tcp --dport 22 -j ACCEPT\n', 1), 0o755)
     files["etc/encore/dhcp.sh"] = ((HERE / "dhcp.sh").read_bytes(), 0o755)
     startup = (HERE / "arm64-boot.sh").read_text().split('/usr/local/bin/wmtup -patches', 1)[0]
     startup = startup.replace('mount -t tmpfs -o mode=0700,size=16m tmpfs /data',
@@ -134,6 +146,7 @@ def main():
     args = parser.parse_args()
     if args.native_payloads and not args.input_lock_sha256:
         parser.error("native A/B requires the same-commit external-input build")
+    debug_ssh = debug_ssh_enabled(args.native_payloads, args.display_version or args.core_version)
     version = starter_version(args.core_version, args.revision)
     ca = args.ca_bundle.read_bytes()
     if sha(ca) != CA_SHA:
@@ -161,7 +174,8 @@ def main():
     for name, package in (("encore-satellite", "./devices/biscuit/cmd/encore-satellite"),
                           ("wmtup", "./devices/biscuit/cmd/wmtup"), ("btbridge", "./cmd/btbridge")):
         path = output / name
-        subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", str(path), package],
+        tags = ["-tags=biscuitdevssh"] if debug_ssh and name == "encore-satellite" else []
+        subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", *tags, "-o", str(path), package],
                        cwd=ROOT, env=env, check=True)
         binaries[name] = path.read_bytes()
     verifier = output / "arm64-verify"
@@ -169,7 +183,7 @@ def main():
                     "./devices/biscuit/cmd/arm64-verify"], cwd=ROOT, env=env, check=True)
     binaries["arm64-verify"] = verifier.read_bytes()
     rootfs = starter_rootfs(base, binaries, version, ca, locked=bool(args.input_lock_sha256), sendspin=sendspin,
-                            display=args.display_version)
+                            display=args.display_version, debug_ssh=debug_ssh)
     compatibility = boot_compatibility(image, dtb) if args.input_lock_sha256 else BASE_SHA
     signed = (args.core_version, args.revision, binaries["arm64-verify"])
     if args.input_lock_sha256:

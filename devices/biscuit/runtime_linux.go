@@ -257,7 +257,7 @@ func Run(parent context.Context, c Config, probeReference bool) (runErr error) {
 			return bluez.OpenCentral(value, lost)
 		},
 	})
-	admin, err := newManagement()
+	admin, err := newManagement(ctx)
 	if err != nil {
 		return err
 	}

@@ -18,7 +18,9 @@ type management struct {
 	args    map[uint32]int
 }
 
-func newManagement() (*management, error) {
+var debugSSHActions = func(context.Context) []*esphome.Action { return nil }
+
+func newManagement(ctx context.Context) (*management, error) {
 	m := &management{wifi: newWiFiManager(), actions: esphome.NewEntities(), args: make(map[uint32]int)}
 	definitions := []*esphome.Action{
 		{Name: "wifi_status", Description: "Read network change status; never returns credentials", Answers: true,
@@ -36,6 +38,7 @@ func newManagement() (*management, error) {
 				return m.wifi.cancel(c.String("id"))
 			}},
 	}
+	definitions = append(definitions, debugSSHActions(ctx)...)
 	for _, a := range definitions {
 		// Action keys use the library's public ESPHome object-id hash.
 		m.args[(&esphome.Base{ObjectID: "action:" + a.Name}).Key()] = len(a.Args)

@@ -209,7 +209,7 @@ therefore the shared-base identity: it is not an app-slot update from revision 7
 
 The retired ARMv7 revision 11 introduced transactional Wi-Fi management and the
 dual-stack firewall. Its Alpine base changed, so it was not an ordinary app-slot
-update from revision 8. New images do not ship its optional SSH service.
+update from revision 8. New images do not ship its optional Dropbear service.
 
 ## Physical buttons
 
@@ -432,13 +432,31 @@ default to DROP; OUTPUT is allowed. The package owns these device filter tables.
 |---|---|
 | TCP 6053, ESPHome controls/Bluetooth proxy | Wi-Fi only; controls require the nonzero per-device Noise key. Unpaired starter builds listen only during the Action-authorized [first-pair window](packaging/README.md#add-the-esphome-controls-to-home-assistant). |
 | TCP 6055, [native Voice Incubator protocol 3](../../docs/voice-experience.md#protocol-compatibility) | Listens only after ESPHome pairing, on Wi-Fi. **Unauthenticated**; use only on a trusted LAN/VLAN, never port-forward. |
+| TCP 22, Dev diagnostics SSH | Native Dev only; the listener exists only during an explicitly opened window, on Wi-Fi IPv4. |
 | UDP 5353 | mDNS multicast destinations and unicast replies on Wi-Fi. |
 | DHCP and selected ICMP/IPv6 discovery | Allowed on Wi-Fi for address configuration, diagnostics and network operation. |
 | Sendspin | Outbound authenticated connection only; optional discovery uses the existing Wi-Fi mDNS rule. |
 
 Loopback and established/related replies are allowed. Unlisted inbound ports,
-including TCP 22, remain closed. Physical USB serial is a separate root console,
+including TCP 22 on Stable builds, remain closed. Physical USB serial is a separate root console,
 not a firewall exception. Host packet tests do not qualify the Dot's vendor kernel.
+
+### Dev diagnostics SSH trial
+
+From the paired Dot's ESPHome actions in Home Assistant, call `debug_ssh_open`
+with one `ssh-ed25519` **public** key in `public_key`. The response gives the
+address and host public key/fingerprint. Verify the host fingerprint against
+that response on first connect, then run `ssh -T diagnostics@<address> diagnose`
+with your matching private key. This returns a snapshot taken when the window
+opened: kernel release, boot slot, installed version, sensor binding and matching
+kernel probe lines. There is no general shell, file transfer or forwarding.
+
+The unprivileged worker listens for at most 15 minutes. `debug_ssh_close`, an app
+restart or a reboot closes the listener and disconnects clients. Each window
+requires its own explicit key submission; only the device's private **host** key
+persists. Anyone with control of the paired ESPHome connection can grant this
+diagnostics access. Use it only on a trusted network and trial it on one Dot
+before wider use. Stable packages omit the worker, actions, and firewall rule.
 
 ## Sendspin music
 
