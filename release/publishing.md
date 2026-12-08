@@ -84,8 +84,9 @@ does not use this workflow.
 1. Start from the tip of `main`. Find the product's previous immutable Stable
    GitHub release and use its tag's commit as the baseline. Run
    `python3 release/stable_plan.py PRODUCT MAIN_SHA BASELINE_SHA --previous VERSION`
-   to preview the version and draft notes. Test the changes before starting the
-   release. Skip the release if the preview finds no version bump.
+   to preview the version and draft notes. Before starting Stable, confirm that
+   the Dev build of those product changes works on your devices. Skip the
+   release if the preview finds no version bump.
 2. Update the product's version in `release/stable-builds.json`. Leave
    `first_revision` unchanged. Write a short list of user-facing changes and
    any install or update instructions in `release/changelogs/TAG.md`, using
@@ -99,11 +100,11 @@ does not use this workflow.
    your signature, recalculates the version from published Stable history, and
    adds a **Full commit history** link to the curated notes. Keep the notes
    short enough that the text and link fit in Home Assistant's update notes.
-4. The run builds, signs and checks the package version before publishing the
-   immutable GitHub release. It then signs, validates and activates the matching
-   Stable OTA feed with the same notes. There are no review prompts in the run.
-   A failed check stops later jobs. Verify the live feed before opening the next
-   Dev train for that product.
+4. The run builds, signs and checks the package version. It publishes one
+   immutable GitHub release with both the first-install and OTA assets. Android
+   uses the same signed APK for both. The same run signs, validates and activates
+   the Stable OTA feed with those release notes. There are no review prompts in
+   the run. Verify the live feed before opening the next Dev train for that product.
 
 If a run fails after publication, rerun the failed jobs. The immutable release
 can be reused only if its assets and notes still match. If a run leaves a draft,
