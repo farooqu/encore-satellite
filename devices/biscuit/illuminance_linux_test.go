@@ -2,98 +2,123 @@ package biscuit
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/farooqu/encore-satellite/backends/esphome/sensors"
+	"github.com/farooqu/encore-satellite/backends/bluetooth"
+	"github.com/farooqu/encore-satellite/core/illuminance"
+	esphome "github.com/ygelfand/go-esphome-device"
+	"github.com/ygelfand/go-esphome-device/api"
 	"golang.org/x/sys/unix"
 )
 
-func TestBiscuitLightRequiresProbedDriverAndPreservesLuxUnits(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, value string) {
+func TestBiscuitIlluminanceEncryptedAPI(t *testing.T) {
+	driver := t.TempDir()
+	chip := t.TempDir()
+	write := func(attr, value string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+		tmp := filepath.Join(chip, "next")
+		if err := os.WriteFile(tmp, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, filepath.Join(chip, attr)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	assertAbsent := func() {
+	write("als_lux", "999\n")
+	if err := os.Symlink(chip, filepath.Join(driver, "3-0039")); err != nil {
+		t.Fatal(err)
+	}
+	if discoverLight(driver).Supported() {
+		t.Fatal("legacy kernel advertised illuminance")
+	}
+	const attr = "als_measurement"
+	write(attr, "invalid\n")
+	d := &biscuitControls{Proxy: bluetooth.New(managementRadio{}, bluetooth.Options{}), light: discoverLight(driver)}
+	key, err := esphome.GeneratePSK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- d.Serve(ctx, l, esphome.Info{Name: "light-test"}, key) }()
+	t.Cleanup(func() { cancel(); l.Close(); <-done })
+	peer := newManagementPeer(t, l.Addr().String(), key)
+	peer.send(&api.ListEntitiesRequest{})
+	var sensorKey uint32
+listing:
+	for {
+		switch v := peer.receive().(type) {
+		case *api.ListEntitiesSensorResponse:
+			if sensorKey != 0 || v.ObjectId != "illuminance" || v.UnitOfMeasurement != "lx" || v.DeviceClass != "illuminance" || v.StateClass != api.SensorStateClass_STATE_CLASS_MEASUREMENT {
+				t.Fatalf("unexpected sensor: %v", v)
+			}
+			sensorKey = v.Key
+		case *api.ListEntitiesDoneResponse:
+			break listing
+		}
+	}
+	if sensorKey == 0 {
+		t.Fatal("missing illuminance entity")
+	}
+	wantState := func(lux float32, missing bool) {
 		t.Helper()
-		m, err := discoverLight(dir)
-		if err != nil || m.Supported() || (sensors.Sources{Illuminance: m}).IlluminanceState() != nil {
-			t.Fatalf("advertised absent hardware: %v", err)
+		for {
+			if state, ok := peer.receive().(*api.SensorStateResponse); ok && state.Key == sensorKey && state.MissingState == missing {
+				if state.State != lux {
+					t.Fatalf("got %v lux, want %v", state.State, lux)
+				}
+				return
+			}
 		}
 	}
-	assertAbsent()
-	write("name", "tsl2540\n")
-	write("als_lux", "244\n")
-	assertAbsent() // DT-instantiated name plus a generic attribute is not enough.
-	if err := os.Symlink("../../drivers/tsl258x", filepath.Join(dir, "driver")); err != nil {
+	peer.send(&api.SubscribeStatesRequest{})
+	wantState(0, true)
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
 		t.Fatal(err)
 	}
-	assertAbsent()
-	if err := os.Remove(filepath.Join(dir, "driver")); err != nil {
+	write(attr, fmt.Sprintf("1 17 %d %d 244 3010 945\n", now.Nano()-100, now.Nano()))
+	// The peer read timeout equals the poll interval; give the poll a head start.
+	time.Sleep(time.Second)
+	wantState(244, false)
+	if err := os.Remove(filepath.Join(chip, attr)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("../../drivers/tsl2540", filepath.Join(dir, "driver")); err != nil {
+	time.Sleep(time.Second)
+	wantState(0, true)
+}
+
+func TestBiscuitLightRejectsExpiredAcquisition(t *testing.T) {
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
 		t.Fatal(err)
 	}
-	m, err := discoverLight(dir)
-	if err != nil || !m.Supported() {
-		t.Fatalf("probed hardware: %v", err)
-	}
-	if state := (sensors.Sources{Illuminance: m}).IlluminanceState(); state == nil || !state.MissingState {
-		t.Fatal("missing initial sample was not unknown")
-	}
-	source := biscuitLight{dir}
-	write("als_power_state", "1\n")
-	write("als_cpl", "100000\n")
-	read := func() (float64, error) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		r, err := source.Read(ctx)
-		return r.Lux, err
-	}
-	if lux, err := read(); err != nil || lux != 244 {
-		t.Fatalf("scaled driver lux again: %v %v", lux, err)
-	}
-	for _, bad := range []string{"-1", "65536", "nan", "raw 244", ""} {
-		write("als_lux", bad)
-		if _, err := read(); err == nil {
-			t.Fatalf("accepted %q", bad)
+	path := filepath.Join(t.TempDir(), "als_measurement")
+	old := now.Nano() - int64(illuminance.MaxAge+time.Second)
+	for _, tc := range []struct {
+		start, end int64
+		valid      bool
+	}{
+		{now.Nano() - 100, now.Nano(), true},
+		{old, now.Nano(), false},
+		{now.Nano(), now.Nano() - 100, false},
+		{now.Nano(), now.Nano() + int64(time.Minute), false},
+	} {
+		if err := os.WriteFile(path, fmt.Appendf(nil, "1 0 %d %d 0 40 12\n", tc.start, tc.end), 0600); err != nil {
+			t.Fatal(err)
 		}
-	}
-	write("als_lux", "0\n")
-	if lux, err := read(); err != nil || lux != 0 {
-		t.Fatalf("darkness rejected: %v %v", lux, err)
-	}
-	for _, attr := range []string{"als_power_state", "als_cpl"} {
-		write(attr, "0\n")
-		if _, err := read(); err == nil {
-			t.Fatalf("read uninitialized driver (%s)", attr)
+		reading, err := biscuitLight(path).Read(t.Context())
+		if (err == nil) != tc.valid || (tc.valid && reading.Lux != 0) {
+			t.Fatalf("acquisition %v: got %+v, %v", tc, reading, err)
 		}
-		write(attr, "1\n")
-	}
-	if err := os.Remove(filepath.Join(dir, "als_lux")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := read(); err == nil {
-		t.Fatal("missing attribute returned a value")
-	}
-	if !m.Supported() {
-		t.Fatal("read error removed hardware capability")
-	}
-	// A blocked attribute must not trap voice/music behind the sensor worker.
-	if err := unix.Mkfifo(filepath.Join(dir, "als_lux"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
-	defer cancel()
-	started := time.Now()
-	if _, err := source.Read(ctx); err == nil || time.Since(started) > time.Second {
-		t.Fatalf("blocked sensor did not honor deadline: %v", err)
 	}
 }

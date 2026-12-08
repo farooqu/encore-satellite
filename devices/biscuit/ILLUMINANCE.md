@@ -1,12 +1,13 @@
-# Biscuit illuminance: driver trial only
+# Biscuit illuminance trial
 
-Umer's decision on 17 November 2026: **“Keep lux deferred until the driver
-interface is safe.”** Biscuit (Echo Dot 2) still does not advertise illuminance
-to ESPHome. The Linux 6.1.194 driver now has a measurement endpoint for a trial
-on one Dot; this is not hardware qualification or production enablement.
+The Biscuit ESPHome endpoint exposes **Illuminance** (`lx`) when the bound
+TSL2540 driver provides `als_measurement`. The runtime polls every five seconds.
+An unreadable, malformed, or expired acquisition reports unavailable; zero lux
+is a valid reading. Kernels without the new endpoint omit the entity.
 
-`illuminance_linux.go` is a fixture-tested legacy reader, not an adapter for this
-trial. Do not wire it to the runtime or use it as a fallback.
+These are trial readings. Encore checks the age of the bus acquisition but
+cannot tell when the sensor integrated the light. The runtime never writes
+sensor settings or falls back to the legacy `als_lux` endpoint.
 
 ## One-Dot trial on Linux 6.1.194
 
@@ -36,16 +37,16 @@ resume path still leaves a suspended device unavailable until reinitialization.
    done
    ```
 
-   If the first read reports `EAGAIN`, retry after a few seconds. Collect
-   timestamped readings in steady light, covered, then uncovered, repeating
-   the transitions during ring, voice and Sendspin activity. Never write gain,
+   In Home Assistant, check that Illuminance moves when you cover and uncover
+   the sensor. If the entity is unavailable, use the console read above; if it
+   reports `EAGAIN`, retry after a few seconds. Repeat the transitions during
+   ring, voice and Sendspin activity. Never write gain,
    power, or debug registers, scan the shared bus, or inject faults during this
    live pass. Stop if normal operation regresses or the device becomes unstable.
-3. Before ESPHome enablement, establish a defensible optical freshness bound
-   and qualify read-fault recovery, power/autozero settling and supported suspend
-   transitions using a controlled setup. The live cover/uncover trial alone does
-   not establish those guarantees. Absolute accuracy additionally requires a
-   calibrated reference meter. Android illuminance is separate from this trial.
+3. Before relying on readings for automations, qualify optical freshness,
+   read-fault recovery, power/autozero settling and supported suspend transitions.
+   The live cover/uncover trial alone does not establish those guarantees.
+   Absolute accuracy requires a calibrated reference meter.
 
 ## Legacy audit: source and units
 
@@ -82,7 +83,7 @@ it does **not** prove binary/source identity for the already running Techo5 imag
 The retained exact-unit probe tuple and cover/uncover response are compatible
 with this source, not proof that every driver bit is identical.
 
-## Why production wiring is withheld
+## Why the runtime never reads legacy `als_lux`
 
 `tsl2540_device_als_lux` ignores the return from `tsl2540_read_als`. A bus error
 can therefore return a successful-looking value calculated from old channels.
@@ -91,16 +92,10 @@ cannot distinguish steady illumination from stale data. Sysfs mtime cannot fix
 this. `tsl2540_get_lux` also divides by CPL without a zero guard, and can change
 gain/write registers internally when autogain is enabled.
 
-The adapter checks the audited software-only `als_power_state` and `als_cpl`
-show callbacks before `als_lux`, never writes sysfs, and never opens I2C or
-calibration/debug attributes. Those separate checks reduce risk but cannot
-atomically guarantee safe driver state. Its observation timestamp means only a
-completed sysfs read, **not proven fresh optical acquisition**. Application-level
-read/permission/parse/timeout failures clear state, but hidden kernel failures
-cannot honestly be detected by this reader. It must not be enabled as a live
-freshness-qualified entity with this legacy ABI.
+Checking `als_power_state` and `als_cpl` before reading `als_lux` cannot
+atomically guarantee safe driver state or detect a bus failure that the
+legacy driver hides. Biscuit requires the new endpoint even when a legacy
+driver reports a plausible lux value.
 
-The legacy reader fixtures exercise discovery, driver units, darkness,
-malformed/out-of-range values and reported read failures only. They do not
-qualify either kernel, and earlier Techo5 observations are not evidence of a
-successful probe in the exact Encore trial image.
+Earlier Techo5 observations are not evidence of a successful probe in the
+exact Encore trial image.

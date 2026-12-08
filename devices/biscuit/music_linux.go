@@ -19,6 +19,7 @@ import (
 	"github.com/farooqu/encore-satellite/backends/esphome/announcements"
 	"github.com/farooqu/encore-satellite/backends/esphome/controls"
 	"github.com/farooqu/encore-satellite/backends/esphome/sensors"
+	"github.com/farooqu/encore-satellite/core/illuminance"
 	"github.com/farooqu/encore-satellite/internal/esphomepairing"
 	"github.com/farooqu/encore-satellite/platforms/linuxsendspin"
 )
@@ -372,6 +373,7 @@ type biscuitControls struct {
 	ring          *ringSettings
 	announcements *announcements.Player
 	microphone    *sensors.Microphone
+	light         *illuminance.Monitor
 	mu            sync.Mutex
 	stateMu       sync.Mutex
 	subscribers   map[*esphome.Conn]struct{}
@@ -392,6 +394,7 @@ func (d *biscuitControls) sensorSources() sensors.Sources {
 	if d.microphone != nil {
 		sources.MicrophoneMuted = d.microphone.Muted
 	}
+	sources.Illuminance = d.light
 	return sources
 }
 
@@ -544,6 +547,11 @@ func (d *biscuitControls) state(c *esphome.Conn) error {
 	if err := bindings.SendStates(c.Send, states); err != nil {
 		return err
 	}
+	if state := (sensors.Sources{Illuminance: d.light}).IlluminanceState(); state != nil {
+		if err := c.Send(state); err != nil {
+			return err
+		}
+	}
 	if d.management != nil {
 		for _, state := range d.management.sensorSources().States() {
 			if err := c.Send(state); err != nil {
@@ -555,6 +563,10 @@ func (d *biscuitControls) state(c *esphome.Conn) error {
 }
 
 func (d *biscuitControls) broadcast() error {
+	return d.broadcastTo(d.state)
+}
+
+func (d *biscuitControls) broadcastTo(send func(*esphome.Conn) error) error {
 	d.mu.Lock()
 	peers := make([]*esphome.Conn, 0, len(d.subscribers))
 	for c := range d.subscribers {
@@ -562,7 +574,7 @@ func (d *biscuitControls) broadcast() error {
 	}
 	d.mu.Unlock()
 	for _, c := range peers {
-		if err := d.state(c); err != nil {
+		if err := send(c); err != nil {
 			_ = c.Close()
 		}
 	}
@@ -584,6 +596,17 @@ func (d *biscuitControls) ConnClosed(c *esphome.Conn) {
 }
 func (d *biscuitControls) run(ctx context.Context, info esphome.Info) {
 	var workers sync.WaitGroup
+	if d.light.Supported() {
+		workers.Go(func() {
+			d.light.Run(ctx, func() {
+				_ = d.broadcastTo(func(c *esphome.Conn) error {
+					d.stateMu.Lock()
+					defer d.stateMu.Unlock()
+					return c.Send((sensors.Sources{Illuminance: d.light}).IlluminanceState())
+				})
+			})
+		})
+	}
 	if d.Proxy != nil {
 		workers.Go(func() { d.Proxy.Run(ctx) })
 	}

@@ -3,7 +3,6 @@ package biscuit
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,91 +11,53 @@ import (
 	"time"
 
 	"github.com/farooqu/encore-satellite/core/illuminance"
+	"golang.org/x/sys/unix"
 )
 
-// Only this exact chip/driver/attribute has been audited. Do not glob IIO or
-// alternative I2C addresses: a DT node/name alone does not prove populated hardware.
-const biscuitLightDevice = "/sys/bus/i2c/devices/0-0039"
+const biscuitLightDriver = "/sys/bus/i2c/drivers/tsl2540"
 
-type biscuitLight struct{ directory string }
+type biscuitLight string
 
-func discoverLight(directory string) (*illuminance.Monitor, error) {
-	name, err := os.ReadFile(filepath.Join(directory, "name"))
-	if os.IsNotExist(err) {
-		return illuminance.New(nil), nil
+func discoverLight(driverDir string) *illuminance.Monitor {
+	// The driver directory lists bound devices, independent of I²C bus numbering.
+	// Legacy kernels lack als_measurement even if the chip is bound.
+	paths, _ := filepath.Glob(filepath.Join(driverDir, "*-0039", "als_measurement"))
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return illuminance.New(biscuitLight(path))
+		}
 	}
-	if err != nil {
-		return illuminance.New(nil), fmt.Errorf("light discovery: %w", err)
-	}
-	if strings.TrimSpace(string(name)) != "tsl2540" {
-		return illuminance.New(nil), nil
-	}
-	driver, err := os.Readlink(filepath.Join(directory, "driver"))
-	if os.IsNotExist(err) {
-		return illuminance.New(nil), nil
-	}
-	if err != nil {
-		return illuminance.New(nil), fmt.Errorf("light binding: %w", err)
-	}
-	if filepath.Base(driver) != "tsl2540" {
-		return illuminance.New(nil), nil
-	}
-	// This driver's successful binding follows its e4/01/61 hardware-ID check.
-	// A failed measurement from here onward is availability, not absent hardware.
-	return illuminance.New(biscuitLight{directory}), nil
+	return nil
 }
 
 func (s biscuitLight) Read(ctx context.Context) (illuminance.Reading, error) {
-	// Isolate sysfs from voice/music workers. No enable/gain/calibration writes.
-	// The legacy callback masks internal I2C errors; see ILLUMINANCE.md. This
-	// timestamp means a completed sysfs observation, not a chip conversion counter.
-	read := func(attribute string) (string, error) {
-		cmd := exec.CommandContext(ctx, "/bin/cat", filepath.Join(s.directory, attribute))
-		cmd.WaitDelay = 100 * time.Millisecond
-		pipe, err := cmd.StdoutPipe()
+	// Keep the sysfs read off API and audio workers and allow cancellation.
+	cmd := exec.CommandContext(ctx, "/bin/cat", string(s))
+	cmd.WaitDelay = 100 * time.Millisecond
+	b, err := cmd.Output()
+	if err != nil {
+		return illuminance.Reading{}, err
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) != 7 || fields[0] != "1" {
+		return illuminance.Reading{}, fmt.Errorf("invalid light measurement format")
+	}
+	var values [6]uint64
+	for i, bits := range [...]int{64, 63, 63, 16, 16, 16} {
+		values[i], err = strconv.ParseUint(fields[i+1], 10, bits)
 		if err != nil {
-			return "", err
+			return illuminance.Reading{}, fmt.Errorf("invalid light measurement: %w", err)
 		}
-		if err = cmd.Start(); err != nil {
-			return "", err
-		}
-		b, readErr := io.ReadAll(io.LimitReader(pipe, 65))
-		err = cmd.Wait()
-		if readErr != nil {
-			return "", readErr
-		}
-		if err != nil {
-			return "", err
-		}
-		if len(b) > 64 {
-			return "", fmt.Errorf("oversized light reading")
-		}
-		return strings.TrimSpace(string(b)), nil
 	}
-	// Both are audited, software-only show callbacks. Guard the legacy lux
-	// callback's division by zero before initialization; never enable the device.
-	power, err := read("als_power_state")
-	if err != nil {
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
 		return illuminance.Reading{}, err
 	}
-	if power != "1" {
-		return illuminance.Reading{}, fmt.Errorf("light driver disabled")
+	start, end := int64(values[1]), int64(values[2])
+	age := time.Duration(now.Nano() - start)
+	if start == 0 || end < start || end > now.Nano() || age > illuminance.MaxAge {
+		return illuminance.Reading{}, fmt.Errorf("invalid or expired light acquisition time")
 	}
-	cpl, err := read("als_cpl")
-	if err != nil {
-		return illuminance.Reading{}, err
-	}
-	divisor, err := strconv.ParseUint(cpl, 10, 32)
-	if err != nil || divisor == 0 {
-		return illuminance.Reading{}, fmt.Errorf("light conversion not initialized")
-	}
-	value, err := read("als_lux")
-	if err != nil {
-		return illuminance.Reading{}, err
-	}
-	lux, err := strconv.ParseUint(value, 10, 16)
-	if err != nil {
-		return illuminance.Reading{}, err
-	}
-	return illuminance.Reading{Lux: float64(lux), At: time.Now()}, nil
+	// The measurement brackets the bus acquisition, not the optical integration.
+	return illuminance.Reading{Lux: float64(values[3]), At: time.Now().Add(-age)}, nil
 }
