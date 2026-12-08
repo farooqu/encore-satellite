@@ -403,11 +403,18 @@ core version (without the `android-` or `biscuit-` prefix), channel, staging tag
 and receipt hash, initially `activate=false`.
 It requires a published immutable matching artifact, re-downloads/verifies all
 its sources/assets, validates the signed entry against the receipt and root,
-and checks freshness and existing per-channel checkpoints. Manual activation
-requires `publishing_enabled=true`; automatic Dev activation instead requires
-the target in `automatic_dev_targets`. Both require `RELEASE_SETUP_APPROVED=true`
-in the applicable feed environment before committing history and deploying
-Pages. Manual activation additionally requires environment review.
+and checks freshness and existing per-channel checkpoints. Stable activation
+requires a manual dispatch with the exact `stable_version` and a target in
+`stable_ota_targets`. The immutable Stable release must contain `promotion.json`
+for the selected build. This leaves `publishing_enabled` off for manual Dev
+activation and general manual publication. Automatic Dev activation uses
+`automatic_dev_targets` as before.
+
+All activation requires `RELEASE_SETUP_APPROVED=true` in the applicable feed
+environment. Manual activation still requires the owner to approve the
+`release-feeds` deployment in GitHub. A Tablet or Biscuit Stable release is
+complete when the GitHub release is published and the matching Stable OTA feed
+is live. Use the reviewed release notes for both.
 
 Entries live at `<base>/<target>/incubator/{dev,stable}.jws`. Other channels and
 targets remain untouched. Revisions and core precedence cannot decrease on a

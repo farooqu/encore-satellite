@@ -112,7 +112,13 @@ jobs:
       - name: Confirm checked-in publication approval
         if: env.ACTIVATE == 'true'
         run: |
-          if test -n "$SIGNED_FEED_ARTIFACT"; then
+          if test "$CHANNEL" = stable; then
+            if test "$GITHUB_EVENT_NAME" != workflow_dispatch || test -z "$STABLE_VERSION"; then
+              echo '::error::Stable OTA requires manual dispatch and an exact Stable release version.'
+              exit 1
+            fi
+            jq -e --arg target "$TARGET" '.stable_ota_targets | index($target) != null' release/dev-automation.json >/dev/null
+          elif test -n "$SIGNED_FEED_ARTIFACT"; then
             jq -e --arg target "$TARGET" '.automatic_dev_targets | index($target) != null' release/dev-automation.json >/dev/null
           else
             jq -e '.publishing_enabled == true' release/dev-automation.json >/dev/null
