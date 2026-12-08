@@ -74,28 +74,20 @@ jobs:
             echo 'eligible=true' >> "$GITHUB_OUTPUT"
           fi
 
-  approve-stable:
+  authorize-stable:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'farooqu/encore-satellite' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      (inputs.operation == 'sign-stable-candidate' ||
-      (inputs.channel == 'stable' && (inputs.operation == 'sign' || inputs.operation == 'check-gate')))
-    environment: release-feeds
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Record approval without accessing signing credentials
-        run: echo 'The owner approved the Biscuit Stable signing gate.' >> "$GITHUB_STEP_SUMMARY"
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.operation == 'sign-stable-candidate' || inputs.channel == 'stable')
+    uses: ./.github/workflows/authorize-stable.yml
 
   sign:
-    needs: [eligible-main-build, approve-stable]
+    needs: [eligible-main-build, authorize-stable]
     if: >-
       !cancelled() && github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
       ((github.event_name == 'workflow_run' && needs.eligible-main-build.outputs.eligible == 'true') ||
       (github.event_name == 'workflow_dispatch' &&
-      (inputs.operation == 'deliver-dev' || (inputs.channel != 'stable' && inputs.operation != 'sign-stable-candidate') ||
-      (needs.approve-stable.result == 'success' && (inputs.operation == 'sign' || inputs.operation == 'sign-stable-candidate')))))
+      ((inputs.channel != 'stable' && inputs.operation != 'sign-stable-candidate') ||
+      (needs.authorize-stable.result == 'success' && (inputs.operation == 'sign' || inputs.operation == 'sign-stable-candidate')))))
     environment: biscuit-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -17,18 +17,11 @@ permissions:
   contents: read
 
 jobs:
-  approve:
-    if: github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected
-    environment: android-signing
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Record approval without accessing signing credentials
-        run: echo 'The owner approved signing the Android Stable feed.' >> "$GITHUB_STEP_SUMMARY"
+  authorize-stable:
+    uses: ./.github/workflows/authorize-stable.yml
 
   sign:
-    needs: approve
+    needs: authorize-stable
     environment: android-dev-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -123,7 +123,7 @@ Configure unattended Dev and credentials only through the signing setup owner:
   it. Provision it in `android-dev-signing` and leave Android out of
   `automatic_dev_targets` until ready for unattended Dev. Both
   [manual Stable builds and feed signing](publishing.md#build-and-release-stable)
-  use that same signer only after the owner approves in `android-signing`.
+  use that same signer after verifying the owner's signed `main` commit.
   No copy of the metadata key is needed in `android-signing`. Keep recoverable,
   access-controlled key backups.
 

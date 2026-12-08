@@ -56,15 +56,21 @@ permissions:
   contents: read
 
 jobs:
+  authorize-stable:
+    if: github.event_name == 'workflow_dispatch' && inputs.channel == 'stable'
+    uses: ./.github/workflows/authorize-stable.yml
+
   select:
+    needs: authorize-stable
     if: >-
-      github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      !cancelled() && github.repository == 'farooqu/encore-satellite' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      (inputs.channel != 'stable' || needs.authorize-stable.result == 'success') &&
       (github.event_name == 'workflow_dispatch' || (inputs.signed_feed_artifact != '' &&
        (github.event_name == 'workflow_run' || github.event_name == 'push')))
     concurrency:
       group: release-publication
       queue: max
-    environment: ${{ inputs.signed_feed_artifact != '' && 'release-dev-feeds' || 'release-feeds' }}
+    environment: ${{ (inputs.signed_feed_artifact != '' || inputs.channel == 'stable') && 'release-dev-feeds' || 'release-feeds' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

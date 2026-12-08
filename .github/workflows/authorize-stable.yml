@@ -1,0 +1,38 @@
+name: Release · Verify Stable authorization
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the owner dispatched from their signed main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != farooqu/encore-satellite || "$GITHUB_EVENT_NAME" != workflow_dispatch ||
+                "$GITHUB_REF" != refs/heads/main || "$GITHUB_REF_PROTECTED" != true ||
+                "$GITHUB_ACTOR" != farooqu || "$TRIGGERING_ACTOR" != farooqu ]]; then
+            echo '::error::Only farooqu can start or rerun Stable workflows, by manual dispatch on protected main.'
+            exit 1
+          fi
+          gh api graphql -f sha="$GITHUB_SHA" -f query='
+            query($sha: String!) {
+              repository(owner: "farooqu", name: "encore-satellite") {
+                object(expression: $sha) {
+                  ... on Commit { oid signature { isValid wasSignedByGitHub signer { login } } }
+                }
+              }
+            }' | jq -e --arg sha "$GITHUB_SHA" '
+              .data.repository.object | .oid == $sha and
+              (.signature | .isValid == true and .wasSignedByGitHub == false and .signer.login == "farooqu")' >/dev/null || {
+            echo '::error::The dispatched main commit must have a valid personal signature from farooqu.'
+            exit 1
+          }

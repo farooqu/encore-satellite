@@ -84,16 +84,24 @@ release is already immutable. Keep `first_revision` fixed: it reserves separate
 updater revisions for Dev and Stable on new sources without changing old
 receipts or the Dev display labels. Android Assistant does not use this path.
 
+Stable runs only by manual dispatch. Start each Stable workflow as `farooqu`
+on protected `main` when its tip has your verified personal commit signature.
+GitHub's own signature on a web merge or bot commit does not count. The workflow
+checks the commit at dispatch, even when the release package comes from an older
+commit. If the tip lacks your signature, push a personally signed commit before
+dispatching. A push or merge alone never starts Stable. There is no deployment
+review prompt for this path.
+
 1. On protected `main`, dispatch **Android Tablet · Checks and Dev release**
-   with `stable_version=0.10.1`. The owner approves `android-signing` before
-   the build can use the existing `android-dev-signing` keys. The run retains
+   with `stable_version=0.10.1`. The build uses the existing
+   `android-dev-signing` keys after checking your signature. The run retains
    `android-stable-signed-<attempt>` with the signed APK, receipts and
    source kits. For Biscuit, run **Biscuit · Build Dev packages** with
    `stable_version=0.10.0` and the exact first-parent `source`. It retains the
    unsigned `biscuit-native-unsigned` candidate. To sign its receipt, run
    **Biscuit · Sign and deliver Dev** with `operation=sign-stable-candidate`,
    `stable_version`, `build_run`, `source` and the reviewed `receipt_sha256`.
-   The owner approves in `release-feeds`. Neither build publishes a release.
+   Neither build publishes a release.
 2. Verify the candidate with `pipeline.py verify` and qualify the exact signed
    bytes for fresh install and updates from the previous build. Put all verified
    candidate files and the reviewed notes in the GitHub release draft with the
@@ -102,14 +110,13 @@ receipts or the Dev display labels. Android Assistant does not use this path.
    assets. Re-download and verify the draft assets before publishing an immutable
    non-prerelease. Do not publish a pointer record for a versioned build.
 3. Run **Android Tablet · Sign Stable OTA** with the published Stable version
-   and receipt hash. The owner approves in `android-signing` before the signer
-   uses the existing metadata key. For Biscuit, use `operation=sign`,
+   and receipt hash. For Biscuit, use `operation=sign`,
    `channel=stable`, the Stable version and receipt hash. Leave `build_run` and
    `source` blank so the signer reads the immutable release. Both signers use
-   the published release notes and emit `stable.jws` after owner approval.
+   the published release notes and emit `stable.jws`.
 4. Stage `stable.jws` for **Release · Update OTA feed**. Set `version` and
    `stable_version` to the same installed Stable version. Validate with
-   `activate=false`, then request the separate owner approval with
+   `activate=false`, then run it again on purpose with
    `activate=true` and `promote_stable=true`. Verify the live feed before opening
    the next Dev train for that product.
 
@@ -141,20 +148,20 @@ a reviewed JSON map of SHA to `none`, `patch`, `minor` or `major` for this produ
    Assistant`). Do not rebuild or rename an APK or ZIP. Its installed label
    remains the embedded Dev label; Stable is a release/offer label.
 3. For Tablet, run **Android Tablet · Sign Stable OTA** on protected `main`
-   with `stable_version` and the reviewed `receipt_sha256`. The owner approves
-   signing in `android-signing`. The workflow verifies the immutable releases
+   with `stable_version` and the reviewed `receipt_sha256`. The workflow
+   checks the owner's signature and verifies the immutable releases
    and signs `stable.jws` with the published Stable notes. It does not publish
    a release or activate a feed. For Biscuit, run **Biscuit · Sign and deliver
    Dev** with `operation=sign`, `channel=stable`, `stable_version`, `build_run`,
-   `source` and `receipt_sha256`. The owner approves in `release-feeds` before
-   the workflow can use the existing key in `biscuit-signing`.
+   `source` and `receipt_sha256`. The workflow checks the owner's signature
+   before using the existing key in `biscuit-signing`.
    The workflow uploads `stable.jws` in `biscuit-native-signed-feed` without
    publishing or activating it. You can also sign either target offline with
    `pipeline.py feed --channel stable --promotion promotion.json`.
    Stage the signed file with **Release · Update OTA feed**: use the retained
    Dev label as `version` and the Stable label as `stable_version`. Start with
-   validation only. Activation still requires the protected environment and
-   explicit approval. Assistant has no feed.
+   validation only. Activate by manual dispatch from your signed `main` commit.
+   Assistant has no feed.
 4. Only when that product's Stable publication (and feed activation, if any)
    succeeds, record the preview's `next_dev_base` and the housekeeping commit's
    new `first_revision` in `dev-trains.json`. Keep `ordering_major` unchanged.
@@ -226,13 +233,10 @@ Restrict the environment to exact `main` and disable administrator deployment
 bypass. `operation=check-gate` exercises the environment without checkout,
 download or secret access. Use `operation=sign` for a reviewed manual pilot.
 
-Stable signing waits for a separate approval job in `release-feeds`. Keep that
-environment restricted to `main`, with administrator bypass disabled and the
-owner as the only required reviewer. Allow the owner to approve runs they start.
-The approval job cannot access the signing key. After approval, the signing job
-uses the existing key in `biscuit-signing`. Dev skips the approval job. Use
-`operation=check-gate` and `channel=stable` to verify the approval prompt without
-signing anything. Signing approval does not activate the feed.
+Stable signing checks the [owner's signed commit](#build-and-release-stable)
+before the job uses the existing key in `biscuit-signing`. Use
+`operation=check-gate` and `channel=stable` to check that authorization without
+accessing the signer. Signing does not activate the feed.
 
 The pilot uses an owner-approved solo trust model: append-only `main`, owner
 review in Amp before direct pushes, and verified commits. The owner approved
@@ -249,7 +253,8 @@ native artifact queues the protected signer automatically, for Dev only.
 Check-only runs and manual rebuilds do not queue signing. After successful
 automatic signing, Dev retention and activation are chained using that run's
 artifacts through the unattended, exact-main environments
-`release-dev-publication` and `release-dev-feeds`. The manual environments
+`release-dev-publication` and `release-dev-feeds`. Stable OTA also uses
+`release-dev-feeds` after the signed-commit check. The manual Dev environments
 `release-publication` and `release-feeds` retain their reviewer gates.
 The manual `sign` operation never publishes, regardless of the publication switch.
 Native feeds are stored under `biscuit-native-ab/incubator/` so they cannot
@@ -462,10 +467,12 @@ activation and general manual publication. Automatic Dev activation uses
 `automatic_dev_targets` as before.
 
 All activation requires `RELEASE_SETUP_APPROVED=true` in the applicable feed
-environment. Manual activation still requires the owner to approve the
-`release-feeds` deployment in GitHub. A Tablet or Biscuit Stable release is
-complete when the GitHub release is published and the matching Stable OTA feed
-is live. Use the reviewed release notes for both.
+environment. Manual Dev activation still uses the reviewer gate in
+`release-feeds`. Stable validation and activation use the same public keys and
+certificate pin as automatic Dev in `release-dev-feeds`, after verifying the
+owner's signed `main` commit. A Tablet or Biscuit Stable release is complete
+when the GitHub release is published and the matching Stable OTA feed is live.
+Use the same release notes for both.
 
 Entries live at `<base>/<target>/incubator/{dev,stable}.jws`. Other channels and
 targets remain untouched. Revisions and core precedence cannot decrease on a

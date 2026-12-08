@@ -161,22 +161,15 @@ jobs:
             --revision "$ENCORE_VERSION_CODE" --version "$ENCORE_VERSION_NAME" --certificate-sha256 "$cert"
           python3 release/android_dev.py devices/android-generic/app/build/outputs/apk/release/app-release.apk
 
-  approve-stable:
-    needs: check
-    if: github.event_name == 'workflow_dispatch' && inputs.stable_version != '' && needs.check.outputs.revision != ''
-    environment: android-signing
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Record approval without accessing signing credentials
-        run: echo 'The owner approved the Android Stable candidate.' >> "$GITHUB_STEP_SUMMARY"
+  authorize-stable:
+    if: github.event_name == 'workflow_dispatch' && inputs.stable_version != ''
+    uses: ./.github/workflows/authorize-stable.yml
 
   signed-candidate:
-    needs: [check, approve-stable]
+    needs: [check, authorize-stable]
     if: >-
       !cancelled() && needs.check.result == 'success' && needs.check.outputs.revision != '' &&
-      (inputs.stable_version == '' || needs.approve-stable.result == 'success')
+      (inputs.stable_version == '' || needs.authorize-stable.result == 'success')
     environment: ${{ (github.event_name == 'workflow_run' || inputs.stable_version != '') && 'android-dev-signing' || 'android-signing' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
