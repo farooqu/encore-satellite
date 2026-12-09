@@ -143,7 +143,8 @@ jobs:
 
   sign-android-feed:
     needs: [plan, publish]
-    if: inputs.target == 'android-generic'
+    # The other product's build is skipped, including through publish's dependencies.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.target == 'android-generic' }}
     uses: ./.github/workflows/android-stable.yml
     secrets:
       ANDROID_METADATA_KEY_PEM: ${{ secrets.ANDROID_METADATA_KEY_PEM }}
@@ -153,7 +154,7 @@ jobs:
 
   sign-biscuit-feed:
     needs: [plan, publish]
-    if: inputs.target == 'biscuit'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.target == 'biscuit' }}
     uses: ./.github/workflows/biscuit-sign.yml
     secrets:
       BISCUIT_METADATA_PRIVATE_KEY_PEM: ${{ secrets.BISCUIT_METADATA_PRIVATE_KEY_PEM }}
