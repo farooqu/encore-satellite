@@ -341,7 +341,10 @@ jobs:
 
   retain-dev:
     needs: signed-candidate
-    if: github.event_name == 'workflow_run' && needs.signed-candidate.outputs.receipt_sha256 != ''
+    # Dev skips authorize-stable, so check the signer directly instead of using transitive success().
+    if: >-
+      !cancelled() && github.event_name == 'workflow_run' &&
+      needs.signed-candidate.result == 'success' && needs.signed-candidate.outputs.receipt_sha256 != ''
     permissions:
       actions: read
       contents: write
@@ -354,6 +357,7 @@ jobs:
 
   advance-dev:
     needs: [signed-candidate, retain-dev]
+    if: ${{ !cancelled() && needs.signed-candidate.result == 'success' && needs.retain-dev.result == 'success' }}
     permissions:
       actions: read
       contents: write
