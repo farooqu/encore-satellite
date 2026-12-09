@@ -82,7 +82,9 @@ for player and area setup and the other music commands.
   focus, Encore returns to the clock after 30 seconds without a touch. Tap
   **Minimize** to keep the floating player and turn off that return. Voice and
   timer panels take priority. The music **Stop** button clears the player and
-  asks to stop the group if the server supports it. Voice Stop ends the voice turn.
+  asks to stop the group if the server supports it. The tablet plays again when
+  Music Assistant starts a stopped or paused group. Microphone privacy and
+  headphone disconnects still require local **Play**. Voice Stop ends the voice turn.
 - **Echo Dot:** During playback, **Action** can pause a group or resume a pause
   it started in that group. Voice turns and ringing timers take priority over
   music. Dismissing either can silence music on the Dot. If the queue is

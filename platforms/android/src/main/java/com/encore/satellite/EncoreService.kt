@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
@@ -46,10 +47,14 @@ class EncoreService : Service() {
     private var music: MusicPlayer? = null
     private var musicRetry: Job? = null
     private val musicPrefs by lazy { getSharedPreferences("sendspin", MODE_PRIVATE) }
+    private val musicStop by lazy { MusicOutputStop(musicPrefs) }
     private val musicDiscovery by lazy { MusicDiscovery(this, ::musicDiscovered) }
     private val musicRoute = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) stopMusic()
+            if (intent.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            val player = music ?: return
+            musicPrefs.edit().putBoolean("stopped", true).apply()
+            player.stopped(true)
         }
     }
     private var light: LightSensorHost? = null
@@ -377,14 +382,16 @@ class EncoreService : Service() {
     private fun connectMusic(endpoint: MusicEndpoint) {
         runCatching {
             val pairingHost = host()
-            MusicPlayer(pairingHost, ::retryMusic) { next ->
+            MusicPlayer(pairingHost, ::retryMusic, { playback ->
+                if (musicStop.onGroupPlayback(playback)) music?.stopped(false)
+            }) { next ->
                 mutable.value = mutable.value.copy(music = next)
                 focus.update(mutable.value.voiceActive || (next.playing && !next.stopped))
                 music?.interrupted(!focus.focused)
             }.also {
                 music = it
                 it.interrupted(!focus.focused)
-                it.stopped(musicPrefs.getBoolean("stopped", false) || musicPrefs.getBoolean("privacy", false))
+                it.stopped(musicStop.stopped)
                 it.duck(mutable.value.voiceActive)
                 runtime?.setSendspinPairing(pairingHost.pairingClientId, pairingHost.pairingToken())
                 it.connect(endpoint)
@@ -422,14 +429,14 @@ class EncoreService : Service() {
             musicProblem("")
         }.onFailure { musicProblem("Could not revoke Sendspin pairing") }
     }
-    private fun stopMusic() {
-        music?.stopped(true)
-        if (music != null) musicPrefs.edit().putBoolean("stopped", true).apply()
-    }
     fun musicCommand(command: String) {
         val player = music ?: return
         when (command) {
-            Mobile.SendspinStop -> { stopMusic(); player.command(command) }
+            Mobile.SendspinStop -> {
+                musicStop.stop(mutable.value.music.groupPlayback)
+                player.stopped(true)
+                player.command(command)
+            }
             Mobile.SendspinPlay, "resume" -> {
                 if (musicPrefs.getBoolean("privacy", false)) { musicProblem("Turn off microphone privacy before playing music"); return }
                 if (command == "resume" || (mutable.value.music.stopped && player.playing)) {
@@ -437,7 +444,7 @@ class EncoreService : Service() {
                 } else if (!player.command(command)) return
                 focus.update(true, resume = true)
                 if (!focus.focused) return
-                musicPrefs.edit().remove("stopped").apply()
+                musicStop.resumeLocally()
                 musicProblem("")
                 player.stopped(false)
             }
@@ -515,6 +522,31 @@ class EncoreService : Service() {
         audio.release()
         super.onDestroy()
     }
+}
+
+internal class MusicOutputStop(private val prefs: SharedPreferences) {
+    // Absence means no player Stop; the boolean records whether the group went idle.
+    private val playerStop = "player_stop_group_idle"
+    val stopped: Boolean get() = prefs.contains(playerStop) ||
+        prefs.getBoolean("stopped", false) || prefs.getBoolean("privacy", false)
+
+    fun stop(playback: String) {
+        prefs.edit().putBoolean(playerStop, playback == "paused" || playback == "stopped").apply()
+    }
+
+    // A group still reporting "playing" may be carrying on with the same queue.
+    fun onGroupPlayback(playback: String): Boolean {
+        if (!prefs.contains(playerStop)) return false
+        if (playback == "paused" || playback == "stopped") {
+            prefs.edit().putBoolean(playerStop, true).apply()
+        } else if (playback == "playing" && prefs.getBoolean(playerStop, false)) {
+            prefs.edit().remove(playerStop).apply()
+            return !stopped
+        }
+        return false
+    }
+
+    fun resumeLocally() { prefs.edit().remove(playerStop).remove("stopped").apply() }
 }
 
 /** Desired playback is not a focus grant. Only a new intent retries a lost/denied grant. */

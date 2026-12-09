@@ -162,6 +162,40 @@ class EncoreServiceTest {
         service.destroy()
     }
 
+    @Test fun aNewGroupPlayClearsPlayerStopButAnAlreadyPlayingGroupDoesNot() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("sendspin", Context.MODE_PRIVATE)
+        val output = MusicOutputStop(prefs)
+        output.stop("playing")
+        assertFalse(output.onGroupPlayback("playing"))
+        assertTrue(output.stopped)
+        assertFalse(output.onGroupPlayback("stopped"))
+        assertTrue(output.stopped)
+
+        val reconnected = MusicOutputStop(prefs)
+        assertTrue(reconnected.stopped)
+        assertTrue(reconnected.onGroupPlayback("playing"))
+        assertFalse(reconnected.stopped)
+
+        reconnected.stop("paused")
+        assertTrue(reconnected.onGroupPlayback("playing"))
+        assertFalse(reconnected.stopped)
+    }
+
+    @Test fun aNewGroupPlayCannotOverridePrivacyOrHeadphoneDisconnect() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("sendspin", Context.MODE_PRIVATE)
+        val output = MusicOutputStop(prefs)
+        for (lock in listOf("privacy", "stopped")) {
+            prefs.edit().putBoolean(lock, true).commit()
+            output.stop("playing")
+            assertFalse(output.onGroupPlayback("paused"))
+            assertFalse(output.onGroupPlayback("playing"))
+            assertTrue(output.stopped)
+            prefs.edit().remove("privacy").commit()
+            output.resumeLocally()
+            assertFalse(output.stopped)
+        }
+    }
+
     @Test fun permanentLossWhileMusicKeepsPlayingRequiresExplicitResume() {
         var interrupted = true
         val focus = SatelliteAudioFocus(manager) { interrupted = !it }

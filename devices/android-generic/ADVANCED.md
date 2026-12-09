@@ -355,10 +355,12 @@ these devices, acoustic timings or model-backed enrollment/training.
    timer panels and disappears when the group or tablet stops.
    Playback controls are also on the main Satellite settings page. A voice turn reduces music
    track gain to 20% of its current player volume without pausing the group.
-   **Stop music**, explicitly enabling microphone privacy, and Android's
-   headphone/route-loss signal latch local music output off. Releasing privacy
-   does not resume playback; choose **Play** explicitly. Voice Stop still
-   cancels voice independently of music.
+   **Stop music** silences the tablet immediately and asks Music Assistant to
+   stop the group. When a stopped or paused group starts playing again, the
+   tablet plays too. If the group never stopped, choose **Play** on the tablet
+   to rejoin it. Microphone privacy and Android's headphone/route-loss signal
+   still require **Play** on the tablet, after turning off privacy if needed.
+   Voice Stop cancels voice independently of music.
 
 The foreground service owns audio and network sockets independently of dashboard
 reloads and Activity rotation. The notification's **Stop satellite** action stops

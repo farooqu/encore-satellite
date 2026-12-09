@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 
 /** Sendspin is an independent connection/output; it is not an ESPHome entity. */
 internal class MusicPlayer(private val host: MusicHost, private val rediscover: () -> Unit,
+    private val groupPlaybackChanged: (String) -> Unit,
     private val changed: (MusicState) -> Unit) : SendSpin.Callback {
     private val main = Handler(Looper.getMainLooper())
     private var state = MusicState(enabled = true, status = "Connecting")
@@ -113,13 +114,14 @@ internal class MusicPlayer(private val host: MusicHost, private val rediscover: 
     }
     override fun onStateChanged(state: String) = updatePlayback(state)
     override fun onGroupUpdate(groupId: String, groupName: String, playbackState: String) {
-        if (playbackState.isNotEmpty()) updatePlayback(playbackState)
+        if (playbackState.isNotEmpty()) updatePlayback(playbackState, groupUpdate = true)
     }
-    private fun updatePlayback(playbackState: String) = onMain {
+    private fun updatePlayback(playbackState: String, groupUpdate: Boolean = false) = onMain {
         engine.applyServerPlayback(when (playbackState) {
             "playing" -> PlaybackStateType.PLAYING; "paused" -> PlaybackStateType.PAUSED; else -> PlaybackStateType.STOPPED
         })
         publish(state.copy(playing = playbackState == "playing", groupPlayback = playbackState))
+        if (groupUpdate) groupPlaybackChanged(playbackState)
     }
     override fun onMetadataUpdate(metadata: TrackMetadata, positionMs: Long) = onMain {
         publish(state.copy(title = metadata.title.orEmpty(), artist = metadata.artist.orEmpty()))
