@@ -56,6 +56,9 @@ on:
         description: Sign the unsigned Stable candidate built earlier in this run
         type: boolean
         default: false
+    secrets:
+      BISCUIT_METADATA_PRIVATE_KEY_PEM:
+        required: true
 
 permissions:
   actions: read

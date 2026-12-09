@@ -47,6 +47,13 @@ jobs:
     needs: plan
     if: inputs.target == 'android-generic'
     uses: ./.github/workflows/android.yml
+    # GitHub only passes environment secrets whose names the caller forwards.
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_METADATA_KEY_PEM: ${{ secrets.ANDROID_METADATA_KEY_PEM }}
     permissions:
       actions: read
       contents: write
@@ -68,6 +75,8 @@ jobs:
   sign-biscuit-package:
     needs: [plan, build-biscuit]
     uses: ./.github/workflows/biscuit-sign.yml
+    secrets:
+      BISCUIT_METADATA_PRIVATE_KEY_PEM: ${{ secrets.BISCUIT_METADATA_PRIVATE_KEY_PEM }}
     permissions:
       actions: read
       contents: write
@@ -136,6 +145,8 @@ jobs:
     needs: [plan, publish]
     if: inputs.target == 'android-generic'
     uses: ./.github/workflows/android-stable.yml
+    secrets:
+      ANDROID_METADATA_KEY_PEM: ${{ secrets.ANDROID_METADATA_KEY_PEM }}
     with:
       stable_version: ${{ needs.plan.outputs.version }}
       receipt_sha256: ${{ needs.publish.outputs.receipt_sha256 }}
@@ -144,6 +155,8 @@ jobs:
     needs: [plan, publish]
     if: inputs.target == 'biscuit'
     uses: ./.github/workflows/biscuit-sign.yml
+    secrets:
+      BISCUIT_METADATA_PRIVATE_KEY_PEM: ${{ secrets.BISCUIT_METADATA_PRIVATE_KEY_PEM }}
     permissions:
       actions: read
       contents: write

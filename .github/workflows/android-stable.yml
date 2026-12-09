@@ -20,6 +20,9 @@ on:
       receipt_sha256:
         type: string
         required: true
+    secrets:
+      ANDROID_METADATA_KEY_PEM:
+        required: true
     outputs:
       signed_feed_artifact:
         value: ${{ jobs.sign.outputs.signed_feed_artifact }}

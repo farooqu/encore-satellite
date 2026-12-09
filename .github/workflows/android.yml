@@ -29,6 +29,17 @@ on:
       stable_version:
         type: string
         required: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_STORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+      ANDROID_METADATA_KEY_PEM:
+        required: true
     outputs:
       receipt_sha256:
         value: ${{ jobs.signed-candidate.outputs.receipt_sha256 }}
