@@ -328,31 +328,43 @@ class EncoreScreenTest {
         capture("android-firmware-installing")
     }
 
-    @Test fun idleDockAppearsOnlyOnTapAndHidesAfterInactivity() {
+    @Test fun idleTalkStaysInPlaceWhenATapShowsOtherControls() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(ready())
+        var talks = 0
         compose.setContent {
-            EncoreScreen(state.value, {}, {}, {}, { state.value = ready().copy(muted = it) }, { "" }, { "" }, {}, {}, {}, {})
+            EncoreScreen(state.value, {}, { talks++ }, {}, { state.value = ready().copy(muted = it) }, { "" }, { "" }, {}, {}, {}, {})
         }
         val display = compose.onNodeWithTag("satellite-display")
+        val talk = compose.onNodeWithTag("talk").assertIsDisplayed().assertIsEnabled()
+        val talkBounds = talk.fetchSemanticsNode().boundsInRoot
         val gear = compose.onNodeWithTag("open-settings")
+        val mic = compose.onNodeWithTag("privacy")
         gear.assertDoesNotExist()
+        mic.assertDoesNotExist()
         display.performTouchInput { swipeLeft() }
         advance(32)
         gear.assertDoesNotExist()
-        capture("android-idle-dock-hidden")
+        capture("android-talk-landscape-idle")
+        talk.performTouchInput { click() }
+        assertEquals(1, talks)
+        advance(5_100)
+        gear.assertDoesNotExist()
 
         revealDock()
         gear.assertIsDisplayed()
-        capture("android-idle-dock-revealed")
+        assertEquals(talkBounds, talk.fetchSemanticsNode().boundsInRoot)
+        capture("android-talk-landscape-revealed")
         advance(4_000)
-        compose.onNodeWithTag("privacy").performTouchInput { click() }
+        mic.performTouchInput { click() }
         advance(4_000)
-        compose.onNodeWithTag("privacy").assertIsOn()
+        mic.assertIsOn()
         gear.assertIsDisplayed()
         advance(1_100)
         gear.assertDoesNotExist()
-        compose.onNodeWithTag("privacy").assertDoesNotExist()
+        mic.assertDoesNotExist()
+        talk.assertIsDisplayed().assertIsNotEnabled()
+        assertEquals(talkBounds, talk.fetchSemanticsNode().boundsInRoot)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -384,9 +396,11 @@ class EncoreScreenTest {
         val privacyBounds = mic.fetchSemanticsNode().boundsInRoot
         val settingsBounds = settings.fetchSemanticsNode().boundsInRoot
         assertEquals("Right rail is not vertically centered", dashboardBounds.center.y,
-            (talkBounds.center.y + settingsBounds.center.y) / 2, .5f)
-        assertEquals(talkBounds.right, privacyBounds.right, .5f)
-        assertEquals(talkBounds.right, settingsBounds.right, .5f)
+            talkBounds.center.y, .5f)
+        assertTrue(privacyBounds.bottom < talkBounds.top && talkBounds.bottom < settingsBounds.top)
+        assertEquals(talkBounds.center.x, privacyBounds.center.x, .5f)
+        assertEquals(talkBounds.center.x, settingsBounds.center.x, .5f)
+        assertTrue(talkBounds.width > privacyBounds.width && talkBounds.width > settingsBounds.width)
         assertTrue(dashboardBounds.right - talkBounds.right < 56f)
         compose.onNodeWithTag("talk").performTouchInput { click() }
         assertEquals(1, talks)
@@ -909,12 +923,12 @@ class EncoreScreenTest {
         val settings = gear.fetchSemanticsNode().boundsInRoot
         val orientation = if (landscape) "landscape" else "portrait"
         if (landscape) {
-            assertEquals(talk.right, settings.right, .5f)
+            assertEquals(talk.center.x, settings.center.x, .5f)
             assertTrue(screen.right - talk.right < 56f && talk.bottom < settings.top)
         } else {
-            assertEquals(talk.bottom, settings.bottom, .5f)
+            assertEquals(talk.center.y, settings.center.y, .5f)
             assertTrue(screen.bottom - talk.bottom < 56f && talk.right < settings.left)
-            assertEquals(screen.center.x, (talk.center.x + settings.center.x) / 2, .5f)
+            assertEquals(screen.center.x, talk.center.x, .5f)
         }
         capture("edge-$orientation-idle")
         gear.performTouchInput { click() }
@@ -1276,7 +1290,7 @@ class EncoreScreenTest {
         }
         val pause = compose.onNodeWithContentDescription("Pause").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val next = compose.onNodeWithContentDescription("Next").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithTag("talk").assertDoesNotExist()
+        compose.onNodeWithTag("talk").assertIsDisplayed()
         revealDock()
         val dock = compose.onNodeWithTag("talk").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val chip = compose.onNodeWithTag("timer-chip").assertIsDisplayed()
@@ -1448,6 +1462,22 @@ class EncoreScreenTest {
 
     @Test @Config(qualifiers = "w400dp-h700dp-mdpi")
     fun portraitClockFitsTimeWithAmPm() = checkClock("12", "portrait")
+
+    @Test @Config(qualifiers = "w400dp-h700dp-mdpi")
+    fun portraitTalkIsCenteredBeforeAndAfterReveal() {
+        compose.setContent { EncoreScreen(ready(), {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {}) }
+        val talk = compose.onNodeWithTag("talk").assertIsDisplayed()
+        val bounds = talk.fetchSemanticsNode().boundsInRoot
+        val display = compose.onNodeWithTag("satellite-display").fetchSemanticsNode().boundsInRoot
+        assertEquals(display.center.x, bounds.center.x, .5f)
+        capture("android-talk-portrait-idle")
+        revealDock()
+        assertEquals(bounds, talk.fetchSemanticsNode().boundsInRoot)
+        val mute = compose.onNodeWithTag("privacy").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val settings = compose.onNodeWithTag("open-settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(mute.right < bounds.left && bounds.right < settings.left)
+        capture("android-talk-portrait-revealed")
+    }
 
     @Test @Config(sdk = [30], qualifiers = "w480dp-h480dp-round-mdpi")
     fun roundClockDockAndSettingsStayInsideTheDisplay() {

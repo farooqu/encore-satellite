@@ -165,14 +165,16 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                         }) else null,
                         miniPlayer = { expand ->
                             if (!voiceVisible) Box(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 16.dp)
-                                .padding(bottom = if (landscape) 68.dp else 132.dp),
+                                .padding(bottom = if (landscape) 68.dp else 140.dp),
                                 contentAlignment = if (landscape) AbsoluteAlignment.BottomLeft else Alignment.BottomCenter) {
                                 MiniPlayer(music, onMusicCommand, state.audioInterrupted, expand)
                             }
                         })
                 }
-                if (!displayCovered && !sheetVisible && !overlayVisible && (legacyVisible || pendingWake || dockTap != 0)) {
+                val showSecondary = legacyVisible || pendingWake || dockTap != 0
+                if (!displayCovered && !sheetVisible && !overlayVisible && (dashboardContent == null || showSecondary)) {
                     val buttons: @Composable () -> Unit = {
+                        if (showSecondary) MuteButton(state, { if (swipeEnabled) dockTap++; onMuted(it) })
                         val startMicrophone = state.running && !state.microphoneReady && !state.muted
                         val primaryAction = when {
                             state.alertVisible -> ::stopAlert
@@ -186,7 +188,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                                     !state.muted && !state.inhibited && state.talkAllowed && state.talkReady),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Mint,
                                 disabledContainerColor = Color(0xff38434d), disabledContentColor = Color(0xff9ca8b1)),
-                            modifier = Modifier.size(56.dp).testTag(if (legacyVisible) "stop" else "talk").semantics {
+                            modifier = Modifier.size(if (pendingWake) 56.dp else 64.dp)
+                                .testTag(if (legacyVisible) "stop" else "talk").semantics {
                                 contentDescription = when {
                                     state.alertVisible -> "Stop alert"
                                     legacyVisible -> "Stop voice turn"
@@ -209,8 +212,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                                 Canvas(Modifier.size(18.dp)) { drawRoundRect(color, cornerRadius = CornerRadius(3.dp.toPx())) }
                             } else Icon(painterResource(R.drawable.ic_trigger_assistant), contentDescription = null)
                         }
-                        MuteButton(state, { if (swipeEnabled) dockTap++; onMuted(it) })
-                        FilledIconButton(onClick = { settingsVisible = true }, enabled = !legacyVisible,
+                        if (showSecondary) FilledIconButton(onClick = { settingsVisible = true }, enabled = !legacyVisible,
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Mint,
                                 disabledContainerColor = Color(0xff38434d), disabledContentColor = Color(0xff9ca8b1)),
                             modifier = Modifier.size(56.dp).testTag("open-settings")) {
@@ -219,8 +221,10 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     }
                     val dock = Modifier.navigationBarsPadding().padding(if (round) 4.dp else 16.dp)
                     if (landscape) Column(Modifier.align(AbsoluteAlignment.CenterRight).then(dock),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(16.dp)) { buttons() }
                     else Row(Modifier.align(Alignment.BottomCenter).then(dock),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp)) { buttons() }
                 }
             }
@@ -279,7 +283,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                 val count = runningTimers.size
                 FilledTonalButton(onClick = { timersExpanded = true },
                     Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                        .padding(bottom = if (landscape) 12.dp else 76.dp)
+                        .padding(bottom = if (landscape) 12.dp else 84.dp)
                         .heightIn(min = 48.dp).testTag("timer-chip")
                         .semantics { contentDescription = if (count == 1) "Show running timer" else "Show $count running timers" }) {
                     Text("${runningTimers.first().label} · ${if (count == 1) "1 timer" else "$count timers"}")
@@ -378,7 +382,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     }
     val round = LocalConfiguration.current.isScreenRound
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff19343b), Ink)))
-        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape || round) 64.dp else 128.dp),
+        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape) 64.dp else if (round) 76.dp else 136.dp),
         contentAlignment = Alignment.Center) {
         val coverSize = if (landscape) minOf((maxWidth - 120.dp) * .42f, maxHeight * .78f, 440.dp)
             else minOf(maxWidth - 56.dp, maxHeight * .40f, 380.dp)

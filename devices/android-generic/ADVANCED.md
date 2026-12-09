@@ -455,8 +455,9 @@ Home support on Portal.
   Stop/privacy controls. Fresh mic RMS and measured playback animate that edge;
   queued audio and missing samples do not create motion. Reduced motion removes
   the traveling highlight.
-- Tap the display to reveal the idle controls, on the right in landscape and
-  along the bottom in portrait. They hide five seconds after the last tap.
+- The idle Talk button stays visible on the right in landscape and along the
+  bottom in portrait. Tap the display to reveal Mute and Settings next to it.
+  Those two controls hide five seconds after the last tap.
   The gear opens full-screen Settings, where music controls live.
   On a running Bluetooth-first install the primary action can explicitly start
   the microphone. Muting clears session pre-roll, cancels active voice, and
