@@ -246,8 +246,8 @@ class MicActivityTest {
             overlay.render(OverlayMode.PANEL, accepted)
             fun listeningLabel() = overlay.descendants().filterIsInstance<TextView>().single { it.isShown && it.text == "Listening…" }
             fun listeningIcon() = overlay.descendants().filterIsInstance<ImageView>().last()
-            assertEquals(context.getColor(android.R.color.system_neutral2_700), listeningLabel().currentTextColor)
-            assertEquals(PorterDuffColorFilter(context.getColor(android.R.color.system_accent1_700), PorterDuff.Mode.SRC_ATOP),
+            assertEquals(0xff5e5e5e.toInt(), listeningLabel().currentTextColor)
+            assertEquals(PorterDuffColorFilter(0xff006787.toInt(), PorterDuff.Mode.SRC_ATOP),
                 listeningIcon().colorFilter)
 
             // Recolor an existing overlay without changing its active turn or bounds.
@@ -255,8 +255,8 @@ class MicActivityTest {
                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
             })
             capture(root, "overlay-dark-listening")
-            assertEquals(context.getColor(android.R.color.system_neutral2_200), listeningLabel().currentTextColor)
-            assertEquals(PorterDuffColorFilter(context.getColor(android.R.color.system_accent1_200), PorterDuff.Mode.SRC_ATOP),
+            assertEquals(0xffababab.toInt(), listeningLabel().currentTextColor)
+            assertEquals(PorterDuffColorFilter(0xff7bd4fb.toInt(), PorterDuff.Mode.SRC_ATOP),
                 listeningIcon().colorFilter)
             assertEquals(listeningIcon().colorFilter, brand.colorFilter)
             overlay.touchablePanel(region)

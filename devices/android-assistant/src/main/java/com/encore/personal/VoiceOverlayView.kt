@@ -8,7 +8,6 @@ import android.graphics.Region
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -100,22 +99,13 @@ internal class VoiceOverlayView(
 
     private fun applySystemColors(config: Configuration) {
         val night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        // Read wallpaper-derived tonal resources rather than the host app's accent.
-        val surface: Int
-        if (Build.VERSION.SDK_INT >= 31) {
-            surface = context.getColor(if (night) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_10)
-            foreground = context.getColor(if (night) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900)
-            secondary = context.getColor(if (night) android.R.color.system_neutral2_200 else android.R.color.system_neutral2_700)
-            accent = context.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_700)
-        } else {
-            surface = if (night) 0xff25282d.toInt() else 0xfff7f7fa.toInt()
-            foreground = if (night) 0xfff5f6fa.toInt() else 0xff25282d.toInt()
-            secondary = if (night) 0xffc4c7cf.toInt() else 0xff50545d.toInt()
-            accent = foreground
-        }
+        val surface = if (night) 0xff1c1c1c.toInt() else Color.WHITE
+        foreground = if (night) 0xffe1e1e1.toInt() else 0xff141414.toInt()
+        secondary = if (night) 0xffababab.toInt() else 0xff5e5e5e.toInt()
+        accent = if (night) 0xff7bd4fb.toInt() else 0xff006787.toInt()
         sheet.background = GradientDrawable().apply {
             setColor(surface)
-            val r = dp(26).toFloat()
+            val r = dp(12).toFloat()
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         }
         cue.background = rounded(surface, 12).apply { setStroke(dp(1), accent and 0x00ffffff or 0x68000000) }

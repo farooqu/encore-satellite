@@ -28,14 +28,13 @@ internal class MicScreen(
     onChooseAssistant: () -> Unit,
 ) : ScrollView(context) {
     val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    val surface = tone(android.R.color.system_neutral1_10, android.R.color.system_neutral1_900, android.R.attr.colorBackground)
-    private val ink = tone(android.R.color.system_neutral1_900, android.R.color.system_neutral1_50, android.R.attr.textColorPrimary)
-    private val muted = tone(android.R.color.system_neutral2_700, android.R.color.system_neutral2_200, android.R.attr.textColorSecondary)
-    private val border = tone(android.R.color.system_neutral2_200, android.R.color.system_neutral2_600, android.R.attr.colorControlNormal)
-    private val accent = tone(android.R.color.system_accent1_700, android.R.color.system_accent1_200, android.R.attr.colorAccent)
-    private val onAccent = if (Color.luminance(accent) > 0.179f) Color.BLACK else Color.WHITE
-    private val accentCard = tone(android.R.color.system_accent1_100, android.R.color.system_accent1_800, android.R.attr.colorBackgroundFloating)
-    private val onAccentCard = tone(android.R.color.system_accent1_900, android.R.color.system_accent1_100, android.R.attr.textColorPrimary)
+    val surface = tone(0xfffafafa, 0xff111111)
+    private val card = tone(0xffffffff, 0xff1c1c1c)
+    private val ink = tone(0xff141414, 0xffe1e1e1)
+    private val muted = tone(0xff5e5e5e, 0xffababab)
+    private val border = tone(0xffe0e0e0, 0xff363636)
+    private val accent = tone(0xff006787, 0xff7bd4fb)
+    private val actionFill = tone(0xffdff3fc, 0xff002e3e)
 
     private val status: TextView
     private val guidance: TextView
@@ -69,32 +68,36 @@ internal class MicScreen(
         addView(content)
         val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         content.addView(header)
-        header.addView(symbol(R.drawable.ic_second_pulse, accent), LinearLayout.LayoutParams(dp(54), dp(54)))
+        header.addView(symbol(R.drawable.ic_second_pulse, accent).apply { background = rounded(actionFill, 20) },
+            LinearLayout.LayoutParams(dp(40), dp(40)))
         val wordmark = column()
         header.addView(wordmark, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(6) })
-        wordmark.label("Encore", 28f, ink, heading = true)
+        wordmark.label("Encore", 20f, ink, heading = true)
         wordmark.label("Personal voice assistant", 14f, muted, margin = 2)
 
-        val mic = content.panel(accentCard)
-        status = mic.label("", 26f, onAccentCard, heading = true).apply {
+        val mic = content.panel()
+        status = mic.label("", 19f, ink, heading = true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        guidance = mic.label("", 15f, onAccentCard, margin = 5)
+        guidance = mic.label("", 14f, muted, margin = 5)
         talk = mic.action("Talk", filled = true, margin = 16, onTalk)
-        transcript = mic.label("", 15f, onAccentCard, margin = 14)
-        ringing = mic.label("", 15f, onAccentCard, margin = 14, medium = true).apply {
+        transcript = mic.label("", 15f, ink, margin = 14)
+        ringing = mic.label("", 15f, tone(0xff8e5800, 0xffffc46b), margin = 14, medium = true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        countdowns = mic.label("", 15f, onAccentCard, margin = 14)
-        problem = mic.label("", 14f, onAccentCard, margin = 12, medium = true).apply {
+        countdowns = mic.label("", 15f, ink, margin = 14)
+        problem = mic.label("", 14f, ink, margin = 12, medium = true).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
 
-        val wake = content.section()
+        content.label("Microphone", 16f, ink, margin = 16, heading = true)
+        val wake = content.panel(6)
         wakeWord = Switch(context).apply {
             text = "Listen for wake word"
-            textSize = 18f
+            textSize = 15f
             setTextColor(ink)
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, muted))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(actionFill, border))
             minHeight = dp(48)
             setOnClickListener { onWakeWord(isChecked) }
         }
@@ -102,8 +105,9 @@ internal class MicScreen(
         wake.label("Keeps the mic active in the background. Talk and the Android assistant shortcut work without it.",
             14f, muted)
 
-        connection = content.section(divider = true)
-        connection.label("Voice Incubator", 20f, ink, heading = true)
+        content.label("Setup", 16f, ink, margin = 16, heading = true)
+        connection = content.panel(6)
+        connection.label("Voice Incubator", 16f, ink, heading = true)
         endpoint = connection.label("", 14f, muted, margin = 6)
         setup = column().also { connection.addView(it) }
         setup.label("Find your server once on trusted home Wi-Fi.", 14f, muted, margin = 4)
@@ -125,8 +129,8 @@ internal class MicScreen(
         manual.addView(server, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
 
         if (resources.getBoolean(R.bool.assistant_overlay)) {
-            val shortcut = content.section(divider = true)
-            shortcut.label("Android assistant shortcut", 20f, ink, heading = true)
+            val shortcut = content.panel(6)
+            shortcut.label("Android assistant shortcut", 16f, ink, heading = true)
             shortcut.label("Use your phone’s assistant gesture or button to talk to Encore. This replaces your current default assistant.",
                 14f, muted, margin = 5)
             assistant = shortcut.action("Set as default assistant", filled = false, margin = 8, onChooseAssistant)
@@ -165,24 +169,14 @@ internal class MicScreen(
         talk.isEnabled = !pairing
     }
 
-    private fun tone(light: Int, night: Int, themeAttribute: Int): Int =
-        if (Build.VERSION.SDK_INT >= 31) context.getColor(if (dark) night else light)
-        else context.obtainStyledAttributes(intArrayOf(themeAttribute)).let { colors ->
-            colors.getColor(0, Color.TRANSPARENT).also { colors.recycle() }
-        }
+    private fun tone(light: Long, night: Long): Int = (if (dark) night else light).toInt()
 
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-    private fun LinearLayout.panel(color: Int) = column().apply {
-        background = rounded(color, 24)
-        setPadding(dp(18), dp(16), dp(18), dp(16))
-        this@panel.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-    }
-
-    private fun LinearLayout.section(divider: Boolean = false) = column().apply {
-        if (divider) addView(View(context).apply { setBackgroundColor(border) },
-            LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(12) })
-        this@section.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+    private fun LinearLayout.panel(margin: Int = 16) = column().apply {
+        background = rounded(card, 12).apply { setStroke(dp(1), border) }
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        this@panel.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(margin) })
     }
 
     private fun symbol(resource: Int, foreground: Int) = ImageView(context).apply {
@@ -208,8 +202,8 @@ internal class MicScreen(
         }
 
     private fun button(label: String, filled: Boolean, click: () -> Unit, textColor: Int = accent) = Button(context).apply {
-        val enabledInk = if (filled) onAccent else textColor
-        val enabledFill = if (filled) accent else Color.TRANSPARENT
+        val enabledInk = textColor
+        val enabledFill = if (filled) actionFill else Color.TRANSPARENT
         val disabled = intArrayOf(-android.R.attr.state_enabled)
         val fills = StateListDrawable().apply {
             addState(disabled, rounded(if (filled) border and 0x00ffffff or 0x45000000 else Color.TRANSPARENT, 14))
