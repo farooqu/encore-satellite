@@ -188,6 +188,12 @@ it to the voice reference on the same clock. It does not capture Android system
 sounds or other apps. Android session AEC remains the default; its handling of
 media playback depends on the device.
 
+In signed Dev and local debug builds, open **Satellite settings → Echo cancellation (Dev)**
+and switch **Use WebRTC AEC3** on to compare it with Android AEC. The setting shows
+the active path, including fallback when Android AEC is unavailable. Switching
+reopens an active microphone without stopping Sendspin; a muted microphone stays off.
+Stable builds ignore this preference.
+
 [Voice PE at `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L595-L668)
 mixes voice and Sendspin into one hardware speaker output and uses the XMOS AEC
 channel for local wake. Encore combines the references in software on the AEC3

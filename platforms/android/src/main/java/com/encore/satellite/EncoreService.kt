@@ -60,6 +60,7 @@ class EncoreService : Service() {
     }
     private var light: LightSensorHost? = null
     private var microphoneForeground = false
+    private val voicePrefs by lazy { getSharedPreferences("voice_diagnostics", MODE_PRIVATE) }
     internal var awaitingUpdateMicrophone = false
         private set
     private var monitorScreenVisible = false
@@ -76,7 +77,8 @@ class EncoreService : Service() {
         super.onCreate()
         audio = AudioIo(this, voiceAec = true, preferPlatformAec = true, mixOutputReference = musicReference::mix)
         bluetooth = BluetoothHost(this)
-        mutable.value = mutable.value.copy(manualMusicServer = musicPrefs.getString("manual_server", null))
+        mutable.value = mutable.value.copy(manualMusicServer = musicPrefs.getString("manual_server", null),
+            forceAec3 = BuildConfig.DEV_AEC_SETTINGS && voicePrefs.getBoolean("force_aec3", false))
         ContextCompat.registerReceiver(this, musicRoute, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         runCatching {
@@ -246,13 +248,32 @@ class EncoreService : Service() {
         check(microphoneForeground) { "Start the microphone from the app first" }
         audio.startCapture({ runtime?.capture(it) }, {
             scope.launch { setMuted(true); problem("Microphone unavailable. Check permission and privacy controls before unmuting.") }
-        })
-        mutable.value = mutable.value.copy(microphoneReady = true)
+        }, forceAec3 = mutable.value.forceAec3)
+        mutable.value = mutable.value.copy(microphoneReady = true, usingAndroidAec = audio.usingAndroidAec)
     }
 
     private fun stopMicrophone() {
         mutable.value = mutable.value.copy(microphoneReady = false, captureReady = false, level = 0f, waveform = emptyList())
         audio.stopCapture()
+    }
+
+    fun setForceAec3(value: Boolean) {
+        val current = mutable.value
+        if (!BuildConfig.DEV_AEC_SETTINGS || current.forceAec3 == value || current.interactionVisible || current.microphoneVisible) return
+        voicePrefs.edit().putBoolean("force_aec3", value).apply()
+        mutable.value = current.copy(forceAec3 = value)
+        if (!current.microphoneReady || current.muted || awaitingUpdateMicrophone) return
+        val engine = runtime ?: return
+        // Gate capture and clear the voice pre-roll without changing saved privacy or music playback.
+        engine.suspendCapture(true)
+        stopMicrophone()
+        runCatching { startMicrophone() }
+            .onSuccess { engine.suspendCapture(false) }
+            .onFailure {
+                setMuted(true)
+                engine.suspendCapture(false)
+                problem("Microphone could not switch echo cancellation: ${it.message}")
+            }
     }
 
     fun setMuted(value: Boolean) {

@@ -126,6 +126,22 @@ class EncoreServiceTest {
         assertFalse(after.pairingConfigStore().load().unpairedAccessEnabled)
     }
 
+    @Test fun devAecChoicePersistsWithoutStartingTheMicrophone() {
+        val service = Robolectric.buildService(EncoreService::class.java).create()
+        assertFalse(service.get().state.value.forceAec3)
+        service.get().setForceAec3(true)
+        assertTrue(service.get().state.value.forceAec3)
+        assertFalse(service.get().state.value.microphoneReady)
+        service.destroy()
+
+        val restarted = Robolectric.buildService(EncoreService::class.java).create()
+        assertTrue(restarted.get().state.value.forceAec3)
+        assertFalse(restarted.get().state.value.microphoneReady)
+        restarted.get().setForceAec3(false)
+        assertFalse(restarted.get().state.value.forceAec3)
+        restarted.destroy()
+    }
+
     @Test fun reopeningEncoreWithoutMicrophonePermissionOnlyStartsAnEnabledPlayer() {
         val app = RuntimeEnvironment.getApplication()
         val android = shadowOf(app)

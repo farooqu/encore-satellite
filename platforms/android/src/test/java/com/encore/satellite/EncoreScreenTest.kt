@@ -65,6 +65,34 @@ import kotlin.math.sin
 class EncoreScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun devEchoCancellationSwitchShowsTheActiveCapturePath() {
+        val state = mutableStateOf(ready().copy(usingAndroidAec = true))
+        val dev = mutableStateOf(false)
+        compose.setContent {
+            EncoreScreen(state.value, {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {},
+                onForceAec3 = if (dev.value) { forced ->
+                    state.value = state.value.copy(forceAec3 = forced, usingAndroidAec = !forced)
+                } else null)
+        }
+        openSettings()
+        val switch = compose.onNodeWithContentDescription("Use WebRTC AEC3")
+        switch.assertDoesNotExist()
+        compose.runOnIdle { dev.value = true }
+        switch.performScrollTo().assertIsOff()
+        compose.onNodeWithText("Active: Android AEC").assertIsDisplayed()
+        capture("android-dev-aec-default")
+        switch.performClick().assertIsOn()
+        compose.onNodeWithText("Active: WebRTC AEC3").assertIsDisplayed()
+        capture("android-dev-aec3")
+        switch.performClick().assertIsOff()
+        compose.runOnIdle { state.value = state.value.copy(usingAndroidAec = false) }
+        compose.onNodeWithText("Active: WebRTC AEC3 (Android AEC unavailable)").assertIsDisplayed()
+        capture("android-dev-aec-fallback")
+        compose.runOnIdle { state.value = state.value.copy(microphoneReady = false, muted = true) }
+        switch.performClick().assertIsOn()
+        compose.onNodeWithText("Applies when the microphone starts.").assertIsDisplayed()
+    }
+
     @Test fun dashboardEnrollmentNeedsLocalApprovalAndCanStartOverAfterLoss() {
         val dialog = mutableStateOf(false)
         val account = mutableStateOf<String?>(null)

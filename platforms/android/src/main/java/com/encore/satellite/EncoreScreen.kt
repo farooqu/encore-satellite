@@ -71,7 +71,8 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     dashboardContent: (@Composable (openDashboardSetup: () -> Unit) -> Unit)? = null,
     onMakeHome: (() -> Unit)? = null, onOpenSystemSettings: () -> Unit = {},
     onNotificationSettings: () -> Unit = {}, onSetup: () -> Unit = {},
-    onStopAlert: (Long) -> Unit = { onStop() }, onMusicRevoke: () -> Unit = {}) {
+    onStopAlert: (Long) -> Unit = { onStop() }, onMusicRevoke: () -> Unit = {},
+    onForceAec3: ((Boolean) -> Unit)? = null) {
     val voiceVisible = state.interactionVisible || state.microphoneVisible
     val runningTimers = state.timers.takeIf { state.running && state.connected && state.voiceKnown }.orEmpty()
     val ringing = state.voiceKnown && state.alertVisible && state.alert
@@ -259,7 +260,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                         else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
                             onUpdateRequest, dashboardAuth, onMakeHome, onOpenSystemSettings, onNotificationSettings, { closeSettings(); onSetup() },
                             onMusicRevoke, ::closeSettings,
-                            displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) })
+                            displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) }, onForceAec3)
                     }
                 }
             } else if (dashboardSetupVisible) {
@@ -591,7 +592,7 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
     onMakeHome: (() -> Unit)?, onOpenSystemSettings: () -> Unit,
     onNotificationSettings: () -> Unit, onSetup: () -> Unit, onMusicRevoke: () -> Unit, close: () -> Unit,
     displayOrigin: String, displayPages: List<DashboardPage>, chooseDashboards: (String) -> Unit,
-    updateDashboards: (List<DashboardPage>) -> Unit) {
+    updateDashboards: (List<DashboardPage>) -> Unit, onForceAec3: ((Boolean) -> Unit)?) {
     var details by remember { mutableStateOf(false) }
     val dashboardSignIn = auth?.takeIf { displayOrigin.startsWith("https://") && supportsDashboardBridge() }
     val account = dashboardSignIn?.saved?.takeIf { it.origin() == displayOrigin }
@@ -617,6 +618,24 @@ internal fun DashboardSignInNeeded(onPhone: (() -> Unit)?, onTablet: () -> Unit)
                 if (onMakeHome != null) SettingsAction("Make Encore Home", "Open Encore when you press Home.", onClick = onMakeHome)
                 SettingsAction("Manage notifications") { close(); onNotificationSettings() }
                 SettingsAction("Bluetooth proxy", onClick = onBluetooth)
+            }
+            if (onForceAec3 != null) {
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Echo cancellation (Dev)", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                        Text(if (state.forceAec3) "Prefer WebRTC AEC3" else "Prefer Android AEC",
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text(when {
+                            !state.microphoneReady -> "Applies when the microphone starts."
+                            state.usingAndroidAec -> "Active: Android AEC"
+                            state.forceAec3 -> "Active: WebRTC AEC3"
+                            else -> "Active: WebRTC AEC3 (Android AEC unavailable)"
+                        }, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = state.forceAec3, onCheckedChange = onForceAec3,
+                        modifier = Modifier.semantics { contentDescription = "Use WebRTC AEC3" })
+                }
             }
             HorizontalDivider()
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

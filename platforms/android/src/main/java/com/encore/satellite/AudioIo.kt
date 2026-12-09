@@ -114,10 +114,12 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         }
     }
 
-    fun startCapture(consume: (ByteArray) -> Unit, failure: () -> Unit) {
+    internal val usingAndroidAec: Boolean get() = platformEffect != null
+
+    fun startCapture(consume: (ByteArray) -> Unit, failure: () -> Unit, forceAec3: Boolean = false) {
         if (recording) return
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-        val platform = if (preferPlatformAec) try {
+        val platform = if (preferPlatformAec && !forceAec3) try {
             if (AcousticEchoCanceler.isAvailable()) openCapture(platformAec = true) else null
         } catch (error: RuntimeException) {
             Log.w("EncoreAudio", "Android session AEC unavailable; using Encore AEC3", error)

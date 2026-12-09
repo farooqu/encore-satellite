@@ -17,6 +17,7 @@ require(listOf("arm64-v8a", "armeabi-v7a").all { aecOutput.resolve("jniLibs/$it/
 val coreVersion = env("ENCORE_CORE_VERSION").ifBlank {
     (JsonSlurper().parse(file("../../../release/targets.json")) as Map<*, *>)["core_version"] as String
 }
+val displayVersion = env("ENCORE_VERSION_NAME").ifBlank { "0.1.2-incubator-dev" }
 require(coreVersion.matches(Regex("[0-9A-Za-z.+-]+"))) { "Invalid core version" }
 abstract class EncoreLicenseAssets : Sync() {
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
@@ -51,7 +52,8 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = env("ENCORE_VERSION_CODE").ifBlank { "3" }.toInt()
-        versionName = env("ENCORE_VERSION_NAME").ifBlank { "0.1.2-incubator-dev" }
+        versionName = displayVersion
+        buildConfigField("boolean", "DEV_AEC_SETTINGS", ("-dev." in displayVersion).toString())
         buildConfigField("String", "CORE_VERSION", "\"$coreVersion\"")
         manifestPlaceholders["coreVersion"] = coreVersion
         manifestPlaceholders["updateBaseUrl"] = env("ENCORE_UPDATE_BASE_URL")
@@ -70,7 +72,10 @@ android {
         }
     }
     buildTypes {
-        getByName("debug") { applicationIdSuffix = ".dev" }
+        getByName("debug") {
+            applicationIdSuffix = ".dev"
+            buildConfigField("boolean", "DEV_AEC_SETTINGS", "true")
+        }
         getByName("release") { signingConfig = signingConfigs.getByName("release") }
     }
     sourceSets {

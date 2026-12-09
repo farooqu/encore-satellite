@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                 onMusicDisconnect = { service?.disconnectMusic() },
                 onMusicCommand = { service?.musicCommand(it) },
                 onMusicRevoke = { service?.revokeMusic() },
+                onForceAec3 = if (BuildConfig.DEV_AEC_SETTINGS) service?.let { it::setForceAec3 } else null,
                 onDismiss = { permissionProblem = ""; service?.dismissProblem() },
                 onUpdate = { startActivity(Intent(this, UpdateActivity::class.java)) },
                 onUpdateRequest = { service?.requestUpdate(it) },
