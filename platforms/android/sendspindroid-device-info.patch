@@ -77,3 +77,37 @@ diff --git a/android/shared/src/commonMain/kotlin/com/sendspindroid/sendspin/pro
 +                    if (macAddress != null) put("mac_address", macAddress)
                  })
                  put("player@v1_support", buildJsonObject {
+diff --git a/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt b/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt
+--- a/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt
++++ b/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt
+@@ -94,9 +94,9 @@
+  * AudioTrack.
+  */
+-private fun defaultSinkFactory(
++fun createAudioTrackSink(
+     sampleRate: Int,
+     channels: Int,
+     bitDepth: Int,
+     bufferSize: Int,
+-): AudioSink {
++): AudioTrackSink {
+     val channelConfig = when (channels) {
+@@ -201,6 +201,6 @@
+     // and passed in rather than queried inside the factory.
+     private val sinkFactory: (sampleRate: Int, channels: Int, bitDepth: Int, bufferSize: Int) -> AudioSink =
+-        ::defaultSinkFactory,
++        ::createAudioTrackSink,
+ ) {
+     companion object {
+         // Sync correction thresholds (microseconds), from the spec's suggested
+diff --git a/android/player/src/main/java/com/sendspindroid/sendspin/audio/AudioTrackSink.kt b/android/player/src/main/java/com/sendspindroid/sendspin/audio/AudioTrackSink.kt
+--- a/android/player/src/main/java/com/sendspindroid/sendspin/audio/AudioTrackSink.kt
++++ b/android/player/src/main/java/com/sendspindroid/sendspin/audio/AudioTrackSink.kt
+@@ -36,3 +36,7 @@
++    val routedDeviceId: Int? get() = track.routedDevice?.id
++    val underrunCount: Int get() = track.underrunCount
++
++    @Synchronized
+     override fun getTimestamp(): SinkTimestamp? =
+         if (track.getTimestamp(ts)) SinkTimestamp(ts.framePosition, ts.nanoTime)
+         else null

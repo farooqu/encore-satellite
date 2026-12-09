@@ -21,7 +21,8 @@ import kotlin.math.sqrt
 
 /** One microphone feeds both the local model executor and the voice transport. */
 class AudioIo internal constructor(private val context: Context, voiceAec: Boolean,
-                                   private val preferPlatformAec: Boolean = false) : Audio {
+                                   private val preferPlatformAec: Boolean = false,
+                                   private val mixOutputReference: ((Long, ByteArray) -> Pair<Boolean, Long>)? = null) : Audio {
     constructor(context: Context) : this(context, voiceAec = true)
 
     private val reference = if (voiceAec) VoiceReference() else null
@@ -178,15 +179,17 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                             track?.let { observeReference(it) }
                             reference.render(start, render) to reference.generation
                         }
-                        if (!usable || captureChanged) {
+                        val extraReference = mixOutputReference?.invoke(start, render)
+                        val renderGeneration = currentGeneration + (extraReference?.second ?: 0L)
+                        if (!usable || extraReference?.first == false || captureChanged) {
                             block.fill(0)
                             reset = true
                         } else {
-                            if (reset || generation != currentGeneration) aec.reset()
+                            if (reset || generation != renderGeneration) aec.reset()
                             reset = false
                             aec.process(render, block)
                         }
-                        generation = currentGeneration
+                        generation = renderGeneration
                     }
                     var energy = 0.0
                     for (i in 0 until count step 2) {

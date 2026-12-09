@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 
 /** Sendspin is an independent connection/output; it is not an ESPHome entity. */
 internal class MusicPlayer(private val host: MusicHost, private val rediscover: () -> Unit,
+    reference: MusicReference,
     private val groupPlaybackChanged: (String) -> Unit,
     private val changed: (MusicState) -> Unit) : SendSpin.Callback {
     private val main = Handler(Looper.getMainLooper())
@@ -36,7 +37,10 @@ internal class MusicPlayer(private val host: MusicHost, private val rediscover: 
         override fun onStreamStarted() {}
         override fun onPlayerChanged(player: SyncAudioPlayer?) {}
         override fun onPlayerStateChanged(state: PlaybackState) {}
-    }, lowMemoryMode = { host.lowMemoryMode }, playerMuted = { muted })
+    }, lowMemoryMode = { host.lowMemoryMode }, playerMuted = { muted },
+        newPlayer = { clock, rate, channels, depth, maxSamples ->
+            SyncAudioPlayer(clock, rate, channels, depth, maxSamples, sinkFactory = reference::createSink)
+        })
     private val client = SendSpin(host.deviceName, this, host).also { engine.client = it }
     private val commands = mapOf(
         Mobile.SendspinPlay to client::play,

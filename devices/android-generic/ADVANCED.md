@@ -181,8 +181,20 @@ invalidate the old mapping. Unusable timing substitutes silence, not raw mic
 audio; native initialization or processing failure uses the existing capture
 failure/mute path. This is still experimental timing: the PCM tap is before
 Android's system volume, mixer and vendor DSP, not a measurement at the speaker.
-Sendspin uses a separate `USAGE_MEDIA` sink; this build does **not** cancel its
-audio, Android/system sounds or other apps. Keep Sendspin off for the voice A/B.
+Sendspin keeps its separate `USAGE_MEDIA` sink. When Encore uses AEC3, it also
+tracks PCM accepted by the Sendspin `AudioTrack` after sync corrections, downmixes
+its presented stereo audio, applies the track's mute and ducking gain, and adds
+it to the voice reference on the same clock. It does not capture Android system
+sounds or other apps. Android session AEC remains the default; its handling of
+media playback depends on the device.
+
+[Voice PE at `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L595-L668)
+mixes voice and Sendspin into one hardware speaker output and uses the XMOS AEC
+channel for local wake. Encore combines the references in software on the AEC3
+path because Android presents voice and music through independent track clocks.
+To verify on a tablet, compare local wake detections with music off and on at the
+same distance and speaker level under each AEC mode. Include music-only false
+wakes, overlapping voice output, and pause, seek, mute, and route changes.
 
 An x86-64 host JNI check with synthesized speech and two delayed echo taps
 measured 45 dB echo reduction at 181 and 601 samples of lag, versus about 0 dB

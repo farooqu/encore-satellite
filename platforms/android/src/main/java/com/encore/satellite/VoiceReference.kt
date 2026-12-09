@@ -18,14 +18,14 @@ internal class VoiceReference {
         var underruns = 0
         var clockLost = false
 
-        fun copyAt(start: Long, block: ByteArray): Boolean {
+        fun copyAt(start: Long, block: ByteArray, advancing: Boolean): Boolean {
             if (clockLost) return false
-            val time = anchorTime ?: return written == floor
+            val time = anchorTime ?: return written == floor || (!advancing && head == 0L)
             val first = anchorFrame + Math.floorDiv((start - time) * stride, VOICE_FRAME_NS)
             val earliest = maxOf(floor, written - pcm.size)
             // Allow one block of observation jitter, but don't extrapolate a
             // stalled track through an arbitrarily long queued span.
-            if (head < written && first >= head + blockFrames) return false
+            if (advancing && head < written && first >= head + blockFrames) return false
             for (i in 0 until block.size / 2) {
                 val frame = first + i * stride
                 val from = maxOf(frame, earliest)
@@ -59,16 +59,18 @@ internal class VoiceReference {
         if (stride != track.stride) track = Track(stride)
     }
 
-    fun accepted(pcm: ByteArray, offset: Int, count: Int) {
-        check(count % 2 == 0)
-        for (i in offset until offset + count step 2) {
-            track.pcm[(track.written % track.pcm.size).toInt()] =
-                ((pcm[i].toInt() and 255) or (pcm[i + 1].toInt() shl 8)).toShort()
+    fun accepted(pcm: ByteArray, offset: Int, count: Int, channels: Int = 1, sampleBytes: Int = 2) {
+        val frameBytes = channels * sampleBytes
+        for (i in offset until offset + count - frameBytes + 1 step frameBytes) {
+            // Packed signed PCM is little endian. Keep the high 16 bits before downmixing.
+            val left = pcm16(pcm, i + sampleBytes - 2)
+            val mono = if (channels == 1) left else (left + pcm16(pcm, i + frameBytes - 2)) / 2
+            track.pcm[(track.written % track.pcm.size).toInt()] = mono.toShort()
             track.written++
         }
     }
 
-    fun observe(head: Long, now: Long, route: Int?, underruns: Int, timestamp: Pair<Long, Long>?) {
+    fun observe(head: Long, now: Long, route: Int?, underruns: Int, timestamp: Pair<Long, Long>?, gain: Float = 1f) {
         val t = track
         val lastHead = t.head
         if (t.clockLost) return
@@ -81,6 +83,11 @@ internal class VoiceReference {
             return
         }
         t.head = minOf(head, t.written)
+        // AudioTrack gain applies at presentation, including to already queued PCM.
+        if (gain != 1f) for (frame in maxOf(lastHead, t.written - t.pcm.size) until t.head) {
+            val index = (frame % t.pcm.size).toInt()
+            t.pcm[index] = (t.pcm[index] * gain).toInt().toShort()
+        }
         val hardware = timestamp?.takeIf { (frame, time) ->
             frame > 0 && frame in t.floor..minOf(t.head + t.blockFrames, t.written) && now - time in 0..150_000_000L
         }
@@ -132,13 +139,16 @@ internal class VoiceReference {
 
     // False means timing is not usable. The caller must never substitute raw
     // microphone data for an uncleanable block during playback.
-    fun render(start: Long, block: ByteArray): Boolean {
+    fun render(start: Long, block: ByteArray, advancing: Boolean = true): Boolean {
         block.fill(0)
         if (start >= retiredUntil) retired = null
         if (start < quietUntil) return false
-        return (retired?.copyAt(start, block) != false) && track.copyAt(start, block)
+        return (retired?.copyAt(start, block, false) != false) && track.copyAt(start, block, advancing)
     }
 }
+
+internal fun pcm16(pcm: ByteArray, offset: Int): Int =
+    (pcm[offset].toInt() and 255) or (pcm[offset + 1].toInt() shl 8)
 
 // Owned exclusively by the capture thread (including destruction).
 internal class VoiceAec : AutoCloseable {

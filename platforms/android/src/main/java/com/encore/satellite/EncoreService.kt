@@ -45,6 +45,7 @@ class EncoreService : Service() {
     private var espHomeAdvertisement: NsdManager.RegistrationListener? = null
     private var musicHost: MusicHost? = null
     private var music: MusicPlayer? = null
+    private val musicReference = MusicReference()
     private var musicRetry: Job? = null
     private val musicPrefs by lazy { getSharedPreferences("sendspin", MODE_PRIVATE) }
     private val musicStop by lazy { MusicOutputStop(musicPrefs) }
@@ -73,7 +74,7 @@ class EncoreService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        audio = AudioIo(this, voiceAec = true, preferPlatformAec = true)
+        audio = AudioIo(this, voiceAec = true, preferPlatformAec = true, mixOutputReference = musicReference::mix)
         bluetooth = BluetoothHost(this)
         mutable.value = mutable.value.copy(manualMusicServer = musicPrefs.getString("manual_server", null))
         ContextCompat.registerReceiver(this, musicRoute, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
@@ -382,7 +383,7 @@ class EncoreService : Service() {
     private fun connectMusic(endpoint: MusicEndpoint) {
         runCatching {
             val pairingHost = host()
-            MusicPlayer(pairingHost, ::retryMusic, { playback ->
+            MusicPlayer(pairingHost, ::retryMusic, musicReference, { playback ->
                 if (musicStop.onGroupPlayback(playback)) music?.stopped(false)
             }) { next ->
                 mutable.value = mutable.value.copy(music = next)
