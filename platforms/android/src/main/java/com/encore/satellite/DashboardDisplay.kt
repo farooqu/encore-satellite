@@ -22,8 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -104,11 +102,11 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
     return Date(now)
 }
 
-@Composable internal fun DisplayTime(landscape: Boolean, modifier: Modifier = Modifier) {
+@Composable internal fun DisplayTime(modifier: Modifier = Modifier) {
     val format = DateFormat.getTimeFormat(LocalContext.current)
     format.timeZone = TimeZone.getDefault()
-    Text(format.format(displayDate()), modifier, color = Color(0xfff1f7fa), maxLines = 1,
-        style = if (landscape) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineLarge)
+    Text(format.format(displayDate()), modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+        style = MaterialTheme.typography.titleSmall)
 }
 
 @Composable private fun DisplayClock() {
@@ -124,21 +122,15 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
     timeFormat.timeZone = zone
     dateFormat.timeZone = zone
     dayFormat.timeZone = zone
-    val background = if (configuration.isScreenRound) Modifier else Modifier.background(Brush.verticalGradient(
-        listOf(Color(0xff101e29), Color(0xff0a121b))))
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("display-clock").then(background),
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("display-clock").background(colors.background),
         contentAlignment = Alignment.Center) {
-        val landscape = maxWidth > maxHeight
-        val maxTimeSize = with(LocalDensity.current) { (maxHeight * .48f).toSp().value.coerceAtLeast(12f).sp }
-        // Keep the right-side control dock clear in landscape, even for a long localized time.
-        val sidePadding = if (landscape) 80.dp else 16.dp
-        Column(Modifier.padding(horizontal = sidePadding), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(dayFormat.format(date).uppercase(locale),
-                color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, letterSpacing = 4.sp)
+        val maxTimeSize = with(LocalDensity.current) { (maxHeight * .54f).toSp().value.coerceAtLeast(12f).sp }
+        Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             BasicText(timeFormat.format(date), Modifier.fillMaxWidth().testTag("display-clock-time"),
-                style = TextStyle(color = Color(0xfff1f7fa), fontWeight = FontWeight.Light, textAlign = TextAlign.Center),
+                style = TextStyle(color = colors.onBackground, fontWeight = FontWeight.Light, textAlign = TextAlign.Center),
                 maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = maxTimeSize, stepSize = 1.sp))
-            Text(dateFormat.format(date), color = Color(0xffb1c2d0), fontSize = 18.sp)
+            Text("${dayFormat.format(date)}, ${dateFormat.format(date)}", color = colors.onSurfaceVariant, fontSize = 18.sp)
         }
     }
 }
@@ -147,6 +139,7 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
     nowPlaying: (@Composable (minimize: () -> Unit) -> Unit)? = null,
     miniPlayer: (@Composable (expand: () -> Unit) -> Unit)? = null,
     musicFocused: Boolean = false,
+    dock: (@Composable (expand: (() -> Unit)?) -> Unit)? = null,
     content: @Composable (DashboardPage, Boolean) -> Unit) = key(pages.map { it.path }) {
     // Page 0 is the clock. Start on the first configured dashboard if there is one.
     val pager = rememberPagerState(initialPage = if (pages.isEmpty()) 0 else 1) { pages.size + 1 }
@@ -220,24 +213,26 @@ private fun dashboardPages(data: JSONArray): List<DashboardPage> =
                 }
             }
         } else Modifier
-    Box(Modifier.fillMaxSize().then(observeTouches)) {
-        // Keep the configured WebViews mounted; only the clock page swaps content.
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().then(navigation),
-            userScrollEnabled = false, beyondViewportPageCount = pages.size,
-            key = { index -> if (index == 0) "clock" else pages[index - 1].path }) { index ->
-            val visible = index == page
-            Box(Modifier.fillMaxSize().semantics { if (!visible) hideFromAccessibility() }
-                .focusProperties { canFocus = visible }) {
-                when {
-                    index != 0 -> content(pages[index - 1], visible)
-                    nowPlaying != null && !minimized && swipeEnabled -> nowPlaying { minimized = true }
-                    else -> DisplayClock()
+    val expand: (() -> Unit)? = if (hasMusic && !fullMusic && swipeEnabled) ({ minimized = false; navigate(0) }) else null
+    Column(Modifier.fillMaxSize().then(observeTouches)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            // Keep the configured WebViews mounted; only the clock page swaps content.
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().then(navigation),
+                userScrollEnabled = false, beyondViewportPageCount = pages.size,
+                key = { index -> if (index == 0) "clock" else pages[index - 1].path }) { index ->
+                val visible = index == page
+                Box(Modifier.fillMaxSize().semantics { if (!visible) hideFromAccessibility() }
+                    .focusProperties { canFocus = visible }) {
+                    when {
+                        index != 0 -> content(pages[index - 1], visible)
+                        nowPlaying != null && !minimized && swipeEnabled -> nowPlaying { minimized = true }
+                        else -> DisplayClock()
+                    }
                 }
             }
+            if (dock == null && expand != null) miniPlayer?.invoke(expand)
         }
-        if (hasMusic && !fullMusic && swipeEnabled) {
-            miniPlayer?.invoke { minimized = false; navigate(0) }
-        }
+        dock?.invoke(expand)
     }
 }
 

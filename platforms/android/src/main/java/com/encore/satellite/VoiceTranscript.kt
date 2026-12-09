@@ -1,6 +1,6 @@
 package com.encore.satellite
 
-import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -12,12 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -60,18 +57,8 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
     return VoiceTranscript(state.generation, turn, earlier)
 }
 
-@Composable private fun voiceColors(): ColorScheme {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    return remember(context, LocalConfiguration.current, dark) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else if (dark) darkColorScheme() else lightColorScheme()
-    }
-}
-
 @Composable internal fun VoiceWakeCue(modifier: Modifier) {
-    val colors = voiceColors()
+    val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     Row(modifier.size(38.dp, 20.dp).shadow(2.dp, shape).background(colors.surface, shape).testTag("voice-wake-cue"),
         horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
@@ -94,6 +81,15 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
         else -> ConversationPhase.Listening
     }
     val colors = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val listeningColor = if (dark) ConversationPhase.Listening.color else Color(0xff126b58)
+    val phaseColor = if (dark) phase.color else when (phase) {
+        ConversationPhase.Listening -> listeningColor
+        ConversationPhase.Working -> colors.primary
+        ConversationPhase.Replying -> Color(0xff6e529a)
+        ConversationPhase.Done -> Color(0xff2c7135)
+        ConversationPhase.Error -> colors.error
+    }
     val scroll = key(call.generation, call.earlier.firstOrNull()?.number ?: call.current.number) { rememberScrollState() }
     val threshold = with(LocalDensity.current) { 8.dp.roundToPx() }
     val atBottom = scroll.maxValue == Int.MAX_VALUE || scroll.maxValue - scroll.value <= threshold
@@ -106,8 +102,7 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
     val shape = if (LocalConfiguration.current.isScreenRound) MaterialTheme.shapes.extraLarge else RectangleShape
     Surface(Modifier.fillMaxSize().testTag("voice-transcript").semantics { paneTitle = "Voice conversation" },
         color = colors.background, shape = shape) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.background,
-            phase.color.copy(alpha = .07f).compositeOver(colors.background)))).safeDrawingPadding()) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val compact = maxWidth < 520.dp || maxHeight < 420.dp
             Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 20.dp else 44.dp,
                 vertical = if (compact) 12.dp else 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,7 +114,7 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
                     Spacer(Modifier.weight(1f))
                     // Input can stay open during recognition and playback. Don't hide that fact behind the reply state.
                     if (state.microphoneVisible && !pendingWake && phase != ConversationPhase.Listening) {
-                        Text("Mic on", color = ConversationPhase.Listening.color, style = MaterialTheme.typography.labelLarge)
+                        Text("Mic on", color = listeningColor, style = MaterialTheme.typography.labelLarge)
                     }
                     if (timers.isNotEmpty()) Surface(color = colors.surface, shape = RoundedCornerShape(24.dp)) {
                         Text(timers.first().label + if (timers.size > 1) " · +${timers.size - 1}" else "",
@@ -136,7 +131,7 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
                             Modifier.padding(bottom = 14.dp))
                     }
                     Text(if (phase == ConversationPhase.Listening && !state.microphoneVisible) "Opening microphone" else phase.label,
-                        color = phase.color, style = MaterialTheme.typography.titleMedium)
+                        color = phaseColor, style = MaterialTheme.typography.titleMedium)
                     if (call.current.heard.isNotBlank()) TranscriptText(call.current.heard, "You", if (compact) 17 else 23,
                         colors.onSurfaceVariant, Modifier.padding(top = 8.dp))
                     if (call.current.reply.isNotBlank()) TranscriptText(call.current.reply, "Encore", if (compact) 36 else 56,
@@ -159,7 +154,8 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box(Modifier.weight(1f)) {
                         key(call.generation, call.current.number, phase) {
-                            ConversationSignal(phase, state, reducedMotion, Modifier.widthIn(max = 440.dp).fillMaxWidth().height(40.dp))
+                            ConversationSignal(phase, state, reducedMotion, Modifier.widthIn(max = 440.dp).fillMaxWidth().height(40.dp),
+                                color = phaseColor)
                         }
                     }
                     FilledTonalButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)
@@ -185,51 +181,50 @@ internal fun VoiceTranscript?.update(state: EncoreState, local: Boolean, active:
     ringing: Boolean, pendingWake: Boolean, modifier: Modifier, onClose: () -> Unit, onStopAlert: () -> Unit) {
     val ringingNames = state.ring?.names.orEmpty().takeIf { ringing }.orEmpty()
     val shape = if (LocalConfiguration.current.isScreenRound) RoundedCornerShape(26.dp)
-        else RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
-    MaterialTheme(colorScheme = voiceColors()) {
-        val colors = MaterialTheme.colorScheme
-        Surface(modifier.testTag("timer-sheet"), color = colors.surface, shape = shape, shadowElevation = 8.dp) {
-            Column(Modifier.navigationBarsPadding().padding(start = 18.dp, top = 3.dp, end = 18.dp, bottom = 8.dp)) {
-                if (!ringing) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Timers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-                    Spacer(Modifier.weight(1f))
-                    if (pendingWake) VoiceWakeCue(Modifier.padding(end = 8.dp))
-                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp).semantics { contentDescription = "Close timers" }) {
-                        Text("×", fontSize = 23.sp, color = colors.onSurfaceVariant)
+        else RoundedCornerShape(12.dp)
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier.testTag("timer-sheet"), color = colors.surface, shape = shape, shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant)) {
+        Column(Modifier.navigationBarsPadding().padding(start = 18.dp, top = 3.dp, end = 18.dp, bottom = 8.dp)) {
+            if (!ringing) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Timers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                Spacer(Modifier.weight(1f))
+                if (pendingWake) VoiceWakeCue(Modifier.padding(end = 8.dp))
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp).semantics { contentDescription = "Close timers" }) {
+                    Text("×", fontSize = 23.sp, color = colors.onSurfaceVariant)
+                }
+            }
+            if (ringing) {
+                val count = state.ring?.count ?: 0
+                val title = if (count > 1) "$count alerts ringing" else "Alert ringing"
+                val name = if (ringingNames.isEmpty()) state.ring?.name.orEmpty().ifBlank { title } else title
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive }) {
+                        Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (name != title) Text(title, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(onClick = onStopAlert, modifier = Modifier.heightIn(min = 48.dp).testTag("stop-alert")
+                        .semantics { stateDescription = title }, shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xffffc88b), contentColor = Color(0xff321c0b))) {
+                        Text("Stop alert")
                     }
                 }
-                if (ringing) {
-                    val count = state.ring?.count ?: 0
-                    val title = if (count > 1) "$count alerts ringing" else "Alert ringing"
-                    val name = if (ringingNames.isEmpty()) state.ring?.name.orEmpty().ifBlank { title } else title
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive }) {
-                            Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (name != title) Text(title, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Button(onClick = onStopAlert, modifier = Modifier.heightIn(min = 48.dp).testTag("stop-alert")
-                            .semantics { stateDescription = title },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xffffc88b), contentColor = Color(0xff321c0b))) {
-                            Text("Stop alert")
-                        }
-                    }
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (ringingNames.isNotEmpty()) {
+                    Text(ringingNames.joinToString(", ") { it.ifBlank { "Timer" } }, Modifier.padding(bottom = 8.dp),
+                        style = MaterialTheme.typography.bodyLarge)
                 }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    if (ringingNames.isNotEmpty()) {
-                        Text(ringingNames.joinToString(", ") { it.ifBlank { "Timer" } }, Modifier.padding(bottom = 8.dp),
-                            style = MaterialTheme.typography.bodyLarge)
-                    }
-                    if (timers.isNotEmpty()) {
-                        Text(if (timers.size == 1) "1 running timer" else "${timers.size} running timers",
-                            Modifier.padding(top = 4.dp, bottom = 4.dp).semantics { heading() },
-                            style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                        timers.forEach { timer ->
-                            HorizontalDivider(color = colors.outlineVariant)
-                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(timer.name.ifBlank { "Timer" }, Modifier.weight(1f).padding(end = 12.dp), color = colors.onSurfaceVariant)
-                                Text(timer.label, style = MaterialTheme.typography.titleMedium)
-                            }
+                if (timers.isNotEmpty()) {
+                    Text(if (timers.size == 1) "1 running timer" else "${timers.size} running timers",
+                        Modifier.padding(top = 4.dp, bottom = 4.dp).semantics { heading() },
+                        style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                    timers.forEach { timer ->
+                        HorizontalDivider(color = colors.outlineVariant)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(timer.name.ifBlank { "Timer" }, Modifier.weight(1f).padding(end = 12.dp), color = colors.onSurfaceVariant)
+                            Text(timer.label, style = MaterialTheme.typography.titleMedium)
                         }
                     }
                 }

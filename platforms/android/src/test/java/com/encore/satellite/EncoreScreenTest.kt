@@ -356,7 +356,7 @@ class EncoreScreenTest {
         capture("android-firmware-installing")
     }
 
-    @Test fun idleTalkStaysInPlaceWhenATapShowsOtherControls() {
+    @Test fun rectangularDockStaysVisibleAfterSwipingAndMuting() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(ready())
         var talks = 0
@@ -368,29 +368,20 @@ class EncoreScreenTest {
         val talkBounds = talk.fetchSemanticsNode().boundsInRoot
         val gear = compose.onNodeWithTag("open-settings")
         val mic = compose.onNodeWithTag("privacy")
-        gear.assertDoesNotExist()
-        mic.assertDoesNotExist()
+        gear.assertIsDisplayed()
+        mic.assertIsDisplayed()
         display.performTouchInput { swipeLeft() }
         advance(32)
-        gear.assertDoesNotExist()
+        gear.assertIsDisplayed()
         capture("android-talk-landscape-idle")
         talk.performTouchInput { click() }
         assertEquals(1, talks)
         advance(5_100)
-        gear.assertDoesNotExist()
-
-        revealDock()
         gear.assertIsDisplayed()
-        assertEquals(talkBounds, talk.fetchSemanticsNode().boundsInRoot)
-        capture("android-talk-landscape-revealed")
-        advance(4_000)
         mic.performTouchInput { click() }
-        advance(4_000)
+        advance(5_100)
         mic.assertIsOn()
         gear.assertIsDisplayed()
-        advance(1_100)
-        gear.assertDoesNotExist()
-        mic.assertDoesNotExist()
         talk.assertIsDisplayed().assertIsNotEnabled()
         assertEquals(talkBounds, talk.fetchSemanticsNode().boundsInRoot)
     }
@@ -484,7 +475,8 @@ class EncoreScreenTest {
         assertFalse("Opening settings changed mute intent", privacy)
     }
 
-    @Test fun localWakeShowsAnImmediateCueAndOnlyAnAcceptedCallKeepsItsTranscript() {
+    @Test @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun localWakeShowsAnImmediateCueAndOnlyAnAcceptedCallKeepsItsTranscript() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(ready())
         var stops = 0
@@ -760,7 +752,7 @@ class EncoreScreenTest {
         capture("android-timer-ringing-muted")
         stop.performTouchInput { click() }
         compose.onNodeWithTag("timer-sheet").assertDoesNotExist()
-        compose.onNodeWithText("4:38 · 2 timers").assertIsDisplayed()
+        compose.onNode(hasTestTag("timer-chip") and hasText("4:38") and hasText("2 timers")).assertIsDisplayed()
         revealDock()
         compose.onNodeWithTag("talk").assertIsNotEnabled()
         assertEquals(listOf(41L), stops)
@@ -773,7 +765,7 @@ class EncoreScreenTest {
             EncoreScreen(state.value, {}, {}, { fail("Closing timers cancelled a voice turn") }, {}, { "" }, { "" }, {}, {}, {}, {})
         }
         val chip = compose.onNodeWithTag("timer-chip")
-        compose.onNodeWithText("1:33 · 2 timers").assertIsDisplayed()
+        chip.assert(hasText("1:33") and hasText("2 timers")).assertIsDisplayed()
         capture("android-timer-chip")
         chip.performTouchInput { click() }
         compose.onNodeWithText("Tea").assertIsDisplayed()
@@ -1310,18 +1302,19 @@ class EncoreScreenTest {
 
     @Test @Config(qualifiers = "w360dp-h640dp-mdpi") fun portraitPlayersLeaveRoomForTimersAndVoiceDock() {
         val artwork = checkNotNull(decodeSendspinArtwork(exampleCover()))
+        val commands = mutableListOf<String>()
         compose.setContent {
             EncoreScreen(ready().copy(timers = listOf(TimerCountdown(273)),
                 music = MusicState(enabled = true, playing = true, title = "Northern Lights",
                 artist = "The Satellite Sessions", commands = listOf("pause", "previous", "next"), artwork = artwork)),
-                {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {})
+                {}, {}, {}, {}, { "" }, { "" }, {}, {}, { commands += it }, {})
         }
         val pause = compose.onNodeWithContentDescription("Pause").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val next = compose.onNodeWithContentDescription("Next").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("talk").assertIsDisplayed()
-        revealDock()
         val dock = compose.onNodeWithTag("talk").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val chip = compose.onNodeWithTag("timer-chip").assertIsDisplayed()
+        val inDock = hasAnyAncestor(hasTestTag("encore-dock"))
+        val chip = compose.onNode(hasTestTag("timer-chip") and inDock).assertIsDisplayed()
         val chipBounds = chip.fetchSemanticsNode().boundsInRoot
         val card = compose.onNodeWithTag("now-playing").assertIsDisplayed()
         assertNowPlayingHeader()
@@ -1332,8 +1325,11 @@ class EncoreScreenTest {
         compose.onNodeWithTag("open-settings").assertIsDisplayed()
         capture("android-now-playing-timer-portrait")
         compose.onNodeWithContentDescription("Minimize").performTouchInput { click() }
-        val mini = compose.onNodeWithTag("floating-player").assertIsDisplayed()
-        assertTrue("The mini-player must stay above the timer chip", mini.fetchSemanticsNode().boundsInRoot.bottom <= chipBounds.top)
+        val mini = compose.onNode(hasTestTag("floating-player") and inDock).assertIsDisplayed()
+        val miniBounds = mini.fetchSemanticsNode().boundsInRoot
+        val newChipBounds = chip.fetchSemanticsNode().boundsInRoot
+        assertTrue("Player and timer must sit side by side", miniBounds.right <= newChipBounds.left)
+        assertEquals(miniBounds.center.y, newChipBounds.center.y, 1f)
         capture("android-floating-player-timer-portrait")
         chip.performTouchInput { click() }
         compose.onNodeWithTag("timer-sheet").assertIsDisplayed()
@@ -1341,17 +1337,17 @@ class EncoreScreenTest {
         mini.assertDoesNotExist()
         compose.onNodeWithContentDescription("Close timers").performTouchInput { click() }
         mini.assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pause").assertIsDisplayed()
+        assertTrue(commands.isEmpty())
     }
 
     private fun assertNowPlayingHeader() {
-        val page = compose.onNodeWithTag("now-playing").fetchSemanticsNode().boundsInRoot
         val clock = compose.onNodeWithTag("now-playing-time").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val minimize = compose.onNodeWithContentDescription("Minimize").assertIsEnabled().assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
         val cover = compose.onNodeWithContentDescription("Album cover").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals("Clock should be centered on the page", page.center.x, clock.center.x, 1f)
-        assertEquals("Minimize should be under the clock", clock.center.x, minimize.center.x, 1f)
-        assertTrue("Minimize must be between the clock and artwork", clock.bottom <= minimize.top && minimize.bottom <= cover.top)
+        assertEquals("Minimize should be beside the clock", clock.center.y, minimize.center.y, 1f)
+        assertTrue("The header must stay above the artwork", clock.right <= minimize.left && minimize.bottom <= cover.top)
         assertTrue("Minimize needs a full 48dp touch target", minimize.width >= 48f && minimize.height >= 48f)
     }
 
@@ -1492,19 +1488,13 @@ class EncoreScreenTest {
     fun portraitClockFitsTimeWithAmPm() = checkClock("12", "portrait")
 
     @Test @Config(qualifiers = "w400dp-h700dp-mdpi")
-    fun portraitTalkIsCenteredBeforeAndAfterReveal() {
+    fun portraitControlsStayTogetherBelowTheClock() {
         compose.setContent { EncoreScreen(ready(), {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {}) }
-        val talk = compose.onNodeWithTag("talk").assertIsDisplayed()
-        val bounds = talk.fetchSemanticsNode().boundsInRoot
-        val display = compose.onNodeWithTag("satellite-display").fetchSemanticsNode().boundsInRoot
-        assertEquals(display.center.x, bounds.center.x, .5f)
-        capture("android-talk-portrait-idle")
-        revealDock()
-        assertEquals(bounds, talk.fetchSemanticsNode().boundsInRoot)
-        val mute = compose.onNodeWithTag("privacy").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val settings = compose.onNodeWithTag("open-settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(mute.right < bounds.left && bounds.right < settings.left)
-        capture("android-talk-portrait-revealed")
+        val inDock = hasAnyAncestor(hasTestTag("encore-dock"))
+        for (tag in listOf("talk", "privacy", "open-settings")) compose.onNode(hasTestTag(tag) and inDock).assertIsDisplayed()
+        val clock = compose.onNodeWithTag("display-clock").fetchSemanticsNode().boundsInRoot
+        val dock = compose.onNodeWithTag("encore-dock").fetchSemanticsNode().boundsInRoot
+        assertTrue(clock.bottom <= dock.top)
     }
 
     @Test @Config(sdk = [30], qualifiers = "w480dp-h480dp-round-mdpi")
@@ -1568,7 +1558,7 @@ class EncoreScreenTest {
             EncoreScreen(ready(), {}, {}, {}, {}, { "" }, { "" }, {}, {}, {}, {})
         }
         val clock = compose.onNodeWithTag("display-clock").assertIsDisplayed()
-        compose.onNodeWithText("Wake ready").assertDoesNotExist()
+        compose.onNode(hasText("Wake ready") and hasAnyAncestor(hasTestTag("display-clock"))).assertDoesNotExist()
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithTag("display-clock-time").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }

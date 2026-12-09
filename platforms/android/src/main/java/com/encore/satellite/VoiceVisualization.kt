@@ -42,7 +42,8 @@ internal enum class ConversationPhase(val label: String, val color: Color) {
     Done("Done", Color(0xffd7e1ec)), Error("Voice error", AlertAmber),
 }
 
-@Composable internal fun ConversationSignal(phase: ConversationPhase, state: EncoreState, reducedMotion: Boolean, modifier: Modifier) {
+@Composable internal fun ConversationSignal(phase: ConversationPhase, state: EncoreState, reducedMotion: Boolean,
+    modifier: Modifier, color: Color) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val still = reducedMotion || !lifecycle.isAtLeast(Lifecycle.State.STARTED)
     val loop = if (!still && phase in setOf(ConversationPhase.Listening, ConversationPhase.Working, ConversationPhase.Replying)) {
@@ -65,7 +66,6 @@ internal enum class ConversationPhase(val label: String, val color: Color) {
         if (still || playback == null) snap() else tween(100), label = "Playback level")
     val path = remember { Path() }
     Canvas(modifier.testTag("conversation-signal")) {
-        val color = phase.color
         val w = size.width
         val middle = size.height / 2
         val t = loop?.value ?: .5f

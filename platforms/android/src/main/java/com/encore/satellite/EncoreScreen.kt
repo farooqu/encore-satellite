@@ -2,8 +2,8 @@ package com.encore.satellite
 
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,7 +27,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
@@ -51,9 +50,20 @@ import androidx.compose.ui.unit.sp
 import com.encore.engine.mobile.Mobile
 import kotlinx.coroutines.delay
 
-private val Ink = Color(0xff0c141d)
-private val Mint = Color(0xff97e6d4)
-private val Muted = Color(0xffa0afbd)
+private val DisplayDarkColors = darkColorScheme(
+    primary = Color(0xff37c8fd), onPrimary = Color(0xff002e3e),
+    primaryContainer = Color(0xff002e3e), onPrimaryContainer = Color(0xff7bd4fb),
+    background = Color(0xff111111), surface = Color(0xff1c1c1c), onBackground = Color(0xffe1e1e1),
+    onSurface = Color(0xffe1e1e1), onSurfaceVariant = Color(0xffababab), outlineVariant = Color(0xff363636),
+    secondaryContainer = Color(0xff292929), onSecondaryContainer = Color(0xffe1e1e1),
+)
+private val DisplayLightColors = lightColorScheme(
+    primary = Color(0xff006787), onPrimary = Color.White,
+    primaryContainer = Color(0xffdff3fc), onPrimaryContainer = Color(0xff006787),
+    background = Color(0xfffafafa), surface = Color.White, onBackground = Color(0xff141414),
+    onSurface = Color(0xff141414), onSurfaceVariant = Color(0xff5e5e5e), outlineVariant = Color(0xffe0e0e0),
+    secondaryContainer = Color(0xfff3f3f3), onSecondaryContainer = Color(0xff141414),
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,11 +133,13 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     }
     fun stopAlert() = onStopAlert(state.ring?.sequence ?: 0L)
     val round = LocalConfiguration.current.isScreenRound
-    MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Color(0xff152330))) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ink).roundSafeArea()) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DisplayDarkColors else DisplayLightColors) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).roundSafeArea()) {
             val landscape = !round && maxWidth > maxHeight
             val displayCovered = settingsVisible || dashboardSetupVisible
             val swipeEnabled = !displayCovered && !foregroundVisible && !pendingWake
+            val sectionDock = !round && dashboardContent == null && !state.needsHomeAssistantSetup &&
+                (state.running || microphonePermissionGranted) && !legacyVisible && !pendingWake
             var dockTap by remember(swipeEnabled) { mutableIntStateOf(0) }
             LaunchedEffect(dockTap) {
                 if (dockTap != 0) {
@@ -135,7 +147,7 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                     dockTap = 0
                 }
             }
-            val revealDock = if (swipeEnabled) Modifier.pointerInput(Unit) {
+            val revealDock = if (swipeEnabled && !sectionDock) Modifier.pointerInput(Unit) {
                 awaitEachGesture {
                     // Observe taps without stealing them from the dashboard or the dock buttons.
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -152,10 +164,69 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             } else Modifier
             Box(Modifier.fillMaxSize().testTag("satellite-display").semantics {
                 if (displayCovered) hideFromAccessibility()
-                else if (swipeEnabled && dockTap == 0) {
+                else if (swipeEnabled && !sectionDock && dockTap == 0) {
                     customActions = listOf(CustomAccessibilityAction("Show satellite controls") { dockTap++; true })
                 }
             }.focusProperties { canFocus = !displayCovered }.then(revealDock)) {
+                val showSecondary = sectionDock || legacyVisible || pendingWake || dockTap != 0
+                val showControls = !displayCovered && !sheetVisible && !overlayVisible && (dashboardContent == null || showSecondary)
+                val colors = MaterialTheme.colorScheme
+                val buttons: @Composable () -> Unit = {
+                    if (showSecondary) MuteButton(state, { if (swipeEnabled && !sectionDock) dockTap++; onMuted(it) })
+                    val startMicrophone = state.running && !state.microphoneReady && !state.muted
+                    val primaryAction = when {
+                        state.alertVisible -> ::stopAlert
+                        legacyVisible -> onStop
+                        startMicrophone -> onStart
+                        else -> onTalk
+                    }
+                    val trigger = { if (swipeEnabled && !sectionDock) dockTap++; primaryAction() }
+                    val triggerEnabled = legacyVisible || startMicrophone ||
+                        (state.running && state.voiceKnown && state.connected && state.microphoneReady && state.captureReady &&
+                            !state.muted && !state.inhibited && state.talkAllowed && state.talkReady)
+                    if (sectionDock) FilledTonalButton(onClick = trigger, enabled = triggerEnabled,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("talk").semantics {
+                            contentDescription = if (startMicrophone) "Start microphone" else "Trigger assistant"
+                            stateDescription = state.status
+                        }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.primaryContainer,
+                            contentColor = colors.onPrimaryContainer)) {
+                        Text(if (startMicrophone) "Start mic" else "Assist")
+                    } else FilledIconButton(onClick = trigger,
+                        enabled = triggerEnabled,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.primaryContainer,
+                            contentColor = colors.onPrimaryContainer),
+                        modifier = Modifier.size(if (pendingWake) 56.dp else 64.dp)
+                            .testTag(if (legacyVisible) "stop" else "talk").semantics {
+                            contentDescription = when {
+                                state.alertVisible -> "Stop alert"
+                                legacyVisible -> "Stop voice turn"
+                                startMicrophone -> "Start microphone"
+                                else -> "Trigger assistant"
+                            }
+                            val status = state.status
+                            stateDescription = when {
+                                !state.microphoneVisible -> status
+                                state.monitorId != 0L -> if (state.waveform.isNotEmpty()) "Remote mic on" else "Remote mic starting"
+                                state.outputState in setOf("playing", "draining") -> "Mic on · $status"
+                                state.phase == "working" -> "Mic on · Processing"
+                                status.startsWith("Listening") -> status
+                                else -> "Mic on"
+                            }
+                            if (legacyVisible) liveRegion = LiveRegionMode.Polite
+                        }) {
+                        if (legacyVisible) {
+                            val color = LocalContentColor.current
+                            Canvas(Modifier.size(18.dp)) { drawRoundRect(color, cornerRadius = CornerRadius(3.dp.toPx())) }
+                        } else Icon(painterResource(R.drawable.ic_trigger_assistant), contentDescription = null)
+                    }
+                    if (showSecondary) FilledIconButton(onClick = { settingsVisible = true }, enabled = !legacyVisible,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.secondaryContainer,
+                            contentColor = colors.onSecondaryContainer),
+                        modifier = Modifier.size(56.dp).testTag("open-settings")) {
+                        Icon(painterResource(R.drawable.ic_satellite_settings), contentDescription = "Settings")
+                    }
+                }
                 Box(Modifier.fillMaxSize().semantics { if (overlayVisible) hideFromAccessibility() }
                     .focusProperties { canFocus = !overlayVisible }) {
                     if (dashboardContent != null) dashboardContent { dashboardSetupOpen = true }
@@ -170,56 +241,35 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                                 contentAlignment = if (landscape) AbsoluteAlignment.BottomLeft else Alignment.BottomCenter) {
                                 MiniPlayer(music, onMusicCommand, state.audioInterrupted, expand)
                             }
-                        })
+                        }, dock = if (sectionDock) ({ expand ->
+                            if (showControls) Surface(color = colors.surface, modifier = Modifier.fillMaxWidth().testTag("encore-dock")) {
+                                Column(Modifier.navigationBarsPadding()) {
+                                    HorizontalDivider()
+                                    if (expand != null || runningTimers.isNotEmpty()) {
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (expand == null) Spacer(Modifier.weight(1f))
+                                            else MiniPlayer(music, onMusicCommand, state.audioInterrupted, expand, Modifier.weight(1f))
+                                            if (runningTimers.isNotEmpty()) TimerButton(runningTimers, tile = true) { timersExpanded = true }
+                                        }
+                                        HorizontalDivider()
+                                    }
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Encore", style = MaterialTheme.typography.titleSmall)
+                                            Text(if (state.muted) "Mic muted" else state.status,
+                                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        buttons()
+                                    }
+                                }
+                            }
+                        }) else null)
                 }
-                val showSecondary = legacyVisible || pendingWake || dockTap != 0
-                if (!displayCovered && !sheetVisible && !overlayVisible && (dashboardContent == null || showSecondary)) {
-                    val buttons: @Composable () -> Unit = {
-                        if (showSecondary) MuteButton(state, { if (swipeEnabled) dockTap++; onMuted(it) })
-                        val startMicrophone = state.running && !state.microphoneReady && !state.muted
-                        val primaryAction = when {
-                            state.alertVisible -> ::stopAlert
-                            legacyVisible -> onStop
-                            startMicrophone -> onStart
-                            else -> onTalk
-                        }
-                        FilledIconButton(onClick = { if (swipeEnabled) dockTap++; primaryAction() },
-                            enabled = legacyVisible || startMicrophone ||
-                                (state.running && state.voiceKnown && state.connected && state.microphoneReady && state.captureReady &&
-                                    !state.muted && !state.inhibited && state.talkAllowed && state.talkReady),
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Mint,
-                                disabledContainerColor = Color(0xff38434d), disabledContentColor = Color(0xff9ca8b1)),
-                            modifier = Modifier.size(if (pendingWake) 56.dp else 64.dp)
-                                .testTag(if (legacyVisible) "stop" else "talk").semantics {
-                                contentDescription = when {
-                                    state.alertVisible -> "Stop alert"
-                                    legacyVisible -> "Stop voice turn"
-                                    startMicrophone -> "Start microphone"
-                                    else -> "Trigger assistant"
-                                }
-                                val status = state.status
-                                stateDescription = when {
-                                    !state.microphoneVisible -> status
-                                    state.monitorId != 0L -> if (state.waveform.isNotEmpty()) "Remote mic on" else "Remote mic starting"
-                                    state.outputState in setOf("playing", "draining") -> "Mic on · $status"
-                                    state.phase == "working" -> "Mic on · Processing"
-                                    status.startsWith("Listening") -> status
-                                    else -> "Mic on"
-                                }
-                                if (legacyVisible) liveRegion = LiveRegionMode.Polite
-                            }) {
-                            if (legacyVisible) {
-                                val color = LocalContentColor.current
-                                Canvas(Modifier.size(18.dp)) { drawRoundRect(color, cornerRadius = CornerRadius(3.dp.toPx())) }
-                            } else Icon(painterResource(R.drawable.ic_trigger_assistant), contentDescription = null)
-                        }
-                        if (showSecondary) FilledIconButton(onClick = { settingsVisible = true }, enabled = !legacyVisible,
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Mint,
-                                disabledContainerColor = Color(0xff38434d), disabledContentColor = Color(0xff9ca8b1)),
-                            modifier = Modifier.size(56.dp).testTag("open-settings")) {
-                            Icon(painterResource(R.drawable.ic_satellite_settings), contentDescription = "Settings")
-                        }
-                    }
+                if (!sectionDock && showControls) {
                     val dock = Modifier.navigationBarsPadding().padding(if (round) 4.dp else 16.dp)
                     if (landscape) Column(Modifier.align(AbsoluteAlignment.CenterRight).then(dock),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -237,8 +287,9 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                 ConversationOverlay(panel, state, runningTimers, pendingWake, reducedMotion, ::closePanel, onDismiss)
             } else if (sheetVisible) {
                 BackHandler(onBack = if (ringing) ::stopAlert else ({ timersExpanded = false }))
-                TimerSheet(state, runningTimers, ringing, pendingWake, Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp)
-                    .fillMaxWidth().heightIn(max = maxHeight * if (ringing || runningTimers.isNotEmpty()) .65f else .5f),
+                TimerSheet(state, runningTimers, ringing, pendingWake, Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = if (round) 0.dp else 12.dp, vertical = if (round) 0.dp else 8.dp)
+                    .widthIn(max = 640.dp).fillMaxWidth().heightIn(max = maxHeight * if (ringing || runningTimers.isNotEmpty()) .65f else .5f),
                     onClose = { timersExpanded = false }, onStopAlert = ::stopAlert)
             } else if (legacyVisible) {
                 BackHandler(onBack = if (state.alertVisible) ::stopAlert else onStop)
@@ -246,22 +297,14 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
                 // Keep Settings in the Activity window so a remote turn can take over without losing window focus.
                 val choosing = pickerOrigin
                 BackHandler(onBack = if (choosing != null) ::closePicker else ::closeSettings)
-                val dark = isSystemInDarkTheme()
-                val colors = when {
-                    Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-                    dark -> darkColorScheme()
-                    else -> lightColorScheme()
-                }
-                MaterialTheme(colorScheme = colors) {
-                    Surface(Modifier.fillMaxSize().testTag("settings-screen").semantics { paneTitle = "Satellite settings" },
-                        shape = if (round) MaterialTheme.shapes.extraLarge else RectangleShape) {
-                        if (choosing != null) DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
-                            dashboardAuth, ::closePicker) { saveDisplay(choosing, it); closeSettings() }
-                        else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
-                            onUpdateRequest, dashboardAuth, onMakeHome, onOpenSystemSettings, onNotificationSettings, { closeSettings(); onSetup() },
-                            onMusicRevoke, ::closeSettings,
-                            displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) }, onForceAec3)
-                    }
+                Surface(Modifier.fillMaxSize().testTag("settings-screen").semantics { paneTitle = "Satellite settings" },
+                    shape = if (round) MaterialTheme.shapes.extraLarge else RectangleShape) {
+                    if (choosing != null) DashboardPicker(choosing, displayPages.takeIf { choosing == displayOrigin }.orEmpty(),
+                        dashboardAuth, ::closePicker) { saveDisplay(choosing, it); closeSettings() }
+                    else SettingsContent(state, noiseKey, musicToken, onMusicEnable, onMusicDisconnect, onMusicCommand, onUpdate, onBluetooth,
+                        onUpdateRequest, dashboardAuth, onMakeHome, onOpenSystemSettings, onNotificationSettings, { closeSettings(); onSetup() },
+                        onMusicRevoke, ::closeSettings,
+                        displayOrigin, displayPages, { pickerOrigin = it }, { saveDisplay(displayOrigin, it) }, onForceAec3)
                 }
             } else if (dashboardSetupVisible) {
                 val choosing = pickerOrigin
@@ -280,15 +323,10 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             } else if (pendingWake) {
                 VoiceWakeCue(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
                     .padding(bottom = if (landscape) 8.dp else 82.dp))
-            } else if (runningTimers.isNotEmpty()) {
-                val count = runningTimers.size
-                FilledTonalButton(onClick = { timersExpanded = true },
+            } else if (!sectionDock && runningTimers.isNotEmpty()) {
+                TimerButton(runningTimers,
                     Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                        .padding(bottom = if (landscape) 12.dp else 84.dp)
-                        .heightIn(min = 48.dp).testTag("timer-chip")
-                        .semantics { contentDescription = if (count == 1) "Show running timer" else "Show $count running timers" }) {
-                    Text("${runningTimers.first().label} · ${if (count == 1) "1 timer" else "$count timers"}")
-                }
+                        .padding(bottom = if (landscape) 12.dp else 84.dp)) { timersExpanded = true }
             }
             if (ringing) {
                 MuteButton(state, onMuted, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp))
@@ -308,10 +346,26 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     }
 }
 
+@Composable private fun TimerButton(timers: List<TimerCountdown>, modifier: Modifier = Modifier, tile: Boolean = false, open: () -> Unit) {
+    val count = timers.size
+    val target = modifier.heightIn(min = 48.dp).testTag("timer-chip")
+        .semantics { contentDescription = if (count == 1) "Show running timer" else "Show $count running timers" }
+    if (tile) OutlinedButton(onClick = open, modifier = target, shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), contentPadding = PaddingValues(horizontal = 10.dp)) {
+        Column {
+            Text(timers.first().label, style = MaterialTheme.typography.titleSmall)
+            Text(if (count == 1) "1 timer" else "$count timers", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } else FilledTonalButton(onClick = open, modifier = target) {
+        Text("${timers.first().label} · ${if (count == 1) "1 timer" else "$count timers"}")
+    }
+}
+
 @Composable internal fun SatelliteNotice(problem: String, onDismiss: () -> Unit, modifier: Modifier) {
     Surface(modifier, shape = RoundedCornerShape(12.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(problem, Modifier.weight(1f), color = Color(0xffffd0a4), maxLines = 2,
+            Text(problem, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             IconButton(onClick = onDismiss, Modifier.semantics { contentDescription = "Dismiss notice" }) { Text("×", fontSize = 24.sp) }
         }
@@ -319,9 +373,11 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
 }
 
 @Composable private fun MuteButton(state: EncoreState, onMuted: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
     FilledIconToggleButton(checked = state.muted, onCheckedChange = onMuted, enabled = state.microphoneReady || state.muted,
-        colors = IconButtonDefaults.filledIconToggleButtonColors(containerColor = Ink, contentColor = Mint,
-            checkedContainerColor = Color(0xffa23b45), checkedContentColor = Color.White),
+        colors = IconButtonDefaults.filledIconToggleButtonColors(containerColor = colors.secondaryContainer,
+            contentColor = colors.onSecondaryContainer, checkedContainerColor = colors.errorContainer,
+            checkedContentColor = colors.onErrorContainer),
         modifier = modifier.size(56.dp).testTag("privacy").semantics {
             contentDescription = if (state.muted) "Unmute mic" else "Mute mic"
             stateDescription = if (state.muted) "Microphone muted" else "Microphone unmuted"
@@ -346,15 +402,15 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
 
 @Composable private fun NowPlaying(music: MusicState, command: (String) -> Unit, interrupted: Boolean,
     landscape: Boolean, minimize: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     val artwork: @Composable (Modifier) -> Unit = { modifier ->
         val cover = music.artwork
-        Surface(modifier, shape = RoundedCornerShape(24.dp), shadowElevation = 12.dp, color = Color(0xff152e36)) {
+        Surface(modifier, shape = RoundedCornerShape(12.dp), color = colors.primaryContainer) {
             if (cover != null) {
                 Image(cover.asImageBitmap(), contentDescription = "Album cover",
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            } else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff315752), Ink))),
-                contentAlignment = Alignment.Center) {
-                MusicGlyph("track", Mint, Modifier.size(76.dp))
+            } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                MusicGlyph("track", colors.onPrimaryContainer, Modifier.size(76.dp))
             }
         }
     }
@@ -363,13 +419,13 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
             val align = if (landscape) TextAlign.Start else TextAlign.Center
             Column(horizontalAlignment = if (landscape) Alignment.Start else Alignment.CenterHorizontally,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(musicPlaybackLabel(music, interrupted), color = Mint, letterSpacing = 1.4.sp,
+                Text(musicPlaybackLabel(music, interrupted), color = colors.primary,
                     style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(8.dp))
-                Text(music.title.ifBlank { "Sendspin music" }, textAlign = align, color = Color.White,
+                Text(music.title.ifBlank { "Sendspin music" }, textAlign = align, color = colors.onSurface,
                     style = if (landscape) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (music.artist.isNotBlank()) Text(music.artist, textAlign = align, color = Muted,
+                if (music.artist.isNotBlank()) Text(music.artist, textAlign = align, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(16.dp))
@@ -382,23 +438,26 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
         }
     }
     val round = LocalConfiguration.current.isScreenRound
-    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff19343b), Ink)))
-        .systemBarsPadding().padding(top = 16.dp, bottom = if (landscape) 64.dp else if (round) 76.dp else 136.dp),
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)
+        .statusBarsPadding().padding(top = 8.dp, bottom = if (round) 76.dp else 8.dp),
         contentAlignment = Alignment.Center) {
-        val coverSize = if (landscape) minOf((maxWidth - 120.dp) * .42f, maxHeight * .78f, 440.dp)
+        val coverSize = if (landscape) minOf((maxWidth - 72.dp) * .42f, maxHeight * .62f, 440.dp)
             else minOf(maxWidth - 56.dp, maxHeight * .40f, 380.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)
             .testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (landscape) 24.dp else 12.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                DisplayTime(landscape, Modifier.testTag("now-playing-time"))
+            Row(Modifier.widthIn(max = 960.dp).fillMaxWidth().padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Music", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                DisplayTime(Modifier.testTag("now-playing-time"))
                 IconButton(onClick = minimize, modifier = Modifier.size(48.dp)
                     .semantics { contentDescription = "Minimize" }) {
-                    MusicGlyph("expand", Mint, Modifier.size(24.dp).rotate(180f))
+                    MusicGlyph("expand", colors.primary, Modifier.size(24.dp).rotate(180f))
                 }
             }
             if (landscape) {
-                Box(Modifier.fillMaxWidth().absolutePadding(left = 32.dp, right = 88.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
                     Row(Modifier.widthIn(max = 960.dp).fillMaxWidth().padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         artwork(Modifier.size(coverSize))
@@ -416,22 +475,32 @@ internal fun EncoreScreen(state: EncoreState, onStart: () -> Unit, onTalk: () ->
     }
 }
 
-@Composable private fun MiniPlayer(music: MusicState, command: (String) -> Unit, interrupted: Boolean, expand: () -> Unit) {
-    Surface(Modifier.widthIn(max = 360.dp).fillMaxWidth().testTag("floating-player"),
-        shape = RoundedCornerShape(20.dp), shadowElevation = 10.dp, color = Color(0xff1e383e)) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = expand, modifier = Modifier.weight(1f).semantics { contentDescription = "Expand Now Playing" }) {
-                val cover = music.artwork
-                if (cover != null) Image(cover.asImageBitmap(), null, Modifier.size(32.dp).clip(RoundedCornerShape(6.dp)))
-                else MusicGlyph("track", Mint)
-                Column(Modifier.padding(start = 8.dp).weight(1f)) {
-                    Text(musicPlaybackLabel(music, interrupted), style = MaterialTheme.typography.labelSmall, color = Mint)
-                    Text(music.title.ifBlank { "Sendspin music" }, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+@Composable private fun MiniPlayer(music: MusicState, command: (String) -> Unit, interrupted: Boolean, expand: () -> Unit,
+    modifier: Modifier = Modifier.widthIn(max = 360.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth().testTag("floating-player"),
+        shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant), color = colors.surface) {
+        BoxWithConstraints {
+            val roomy = maxWidth >= 290.dp
+            Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = expand, modifier = Modifier.weight(1f).semantics { contentDescription = "Expand Now Playing" },
+                    contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    if (roomy) {
+                        val cover = music.artwork
+                        if (cover != null) Image(cover.asImageBitmap(), null, Modifier.size(32.dp).clip(RoundedCornerShape(6.dp)))
+                        else MusicGlyph("track", colors.primary)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(music.title.ifBlank { "Sendspin music" }, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(musicPlaybackLabel(music, interrupted), style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    MusicGlyph("expand", colors.primary, Modifier.size(18.dp))
                 }
-                MusicGlyph("expand", Mint, Modifier.size(18.dp))
+                MusicPlayPause(music, interrupted, command, prominent = false)
+                MusicIconButton(Mobile.SendspinStop, "Stop music", true, command)
             }
-            MusicPlayPause(music, interrupted, command, prominent = false)
-            MusicIconButton(Mobile.SendspinStop, "Stop music", true, command)
         }
     }
 }
@@ -455,7 +524,8 @@ private fun musicPlaybackLabel(music: MusicState, interrupted: Boolean) = when {
     if (prominent) {
         FilledIconButton(onClick = { command(if (resume) "resume" else glyph) }, enabled = enabled,
             modifier = Modifier.size(56.dp).semantics { contentDescription = label },
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Mint, contentColor = Ink)) {
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer)) {
             MusicGlyph(glyph, LocalContentColor.current)
         }
     } else {
@@ -465,7 +535,7 @@ private fun musicPlaybackLabel(music: MusicState, interrupted: Boolean) = when {
 
 @Composable private fun MusicIconButton(action: String, label: String, enabled: Boolean, command: (String) -> Unit) {
     IconButton(onClick = { command(action) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = label },
-        colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xffd7e8e8), disabledContentColor = Color(0xff688089))) {
+        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
         MusicGlyph(action, LocalContentColor.current)
     }
 }
@@ -536,21 +606,22 @@ internal fun trustedNavigation(origin: String, value: String): Boolean {
 @Composable private fun Dashboard(state: EncoreState, microphonePermissionGranted: Boolean,
     onRequestPermission: () -> Unit, onPairHomeAssistant: () -> Unit, auth: DashboardAuth?, settingsVisible: Boolean,
     origin: String, pages: List<DashboardPage>, swipeEnabled: Boolean, reducedMotion: Boolean,
-    nowPlaying: (@Composable (minimize: () -> Unit) -> Unit)?, miniPlayer: @Composable (expand: () -> Unit) -> Unit) {
+    nowPlaying: (@Composable (minimize: () -> Unit) -> Unit)?, miniPlayer: @Composable (expand: () -> Unit) -> Unit,
+    dock: (@Composable (expand: (() -> Unit)?) -> Unit)?) {
     val needsPermission = !state.running && !microphonePermissionGranted
     if (needsPermission || state.needsHomeAssistantSetup) {
-        Box(Modifier.fillMaxSize().background(Color(0xff101d28)).padding(bottom = 88.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(bottom = 88.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(if (needsPermission) "Set up Encore" else "Home Assistant setup",
-                    style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
                 Text(when {
                     needsPermission -> "Allow microphone access for voice and local wake-word detection."
                     !state.running -> if (state.problem.isEmpty()) "Starting Encore…" else "Reopen Encore to try again."
                     state.esphome == "waiting" -> "In Home Assistant, go to Settings → Devices & services and add ${state.espHomeFriendlyName} under Discovered. You won't need to enter a key. The pairing window closes after two minutes."
                     state.esphome == "expired" -> "The pairing window expired. Start pairing again, then add the satellite in Home Assistant."
                     else -> "Pair on a trusted local network to add this satellite in Home Assistant without entering an encryption key."
-                }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Muted)
+                }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (needsPermission) {
                     Button(onClick = onRequestPermission) { Text("Allow microphone access") }
                 } else if (state.running && state.esphome != "waiting") {
@@ -560,7 +631,7 @@ internal fun trustedNavigation(origin: String, value: String): Boolean {
         }
     } else {
         DashboardCarousel(pages, swipeEnabled, reducedMotion, nowPlaying, miniPlayer,
-            musicFocused = state.music.playing && !state.audioInterrupted && !state.voiceActive) { page, visible ->
+            musicFocused = state.music.playing && !state.audioInterrupted && !state.voiceActive, dock = dock) { page, visible ->
             if (auth != null && auth.lostOrigin == origin) {
                 DashboardSignInNeeded(onPhone = if (supportsDashboardBridge()) ({ auth.start(origin) }) else null,
                     onTablet = auth::manualSignIn)
