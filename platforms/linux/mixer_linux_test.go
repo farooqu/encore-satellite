@@ -115,6 +115,23 @@ func pump(p *mixerPCM, frames int) {
 	}
 	time.Sleep(4 * time.Millisecond)
 }
+
+func drainVoice(ctx context.Context, p *mixerPCM, m *linux.Mixer) error {
+	done := make(chan error, 1)
+	go func() { done <- m.Drain(ctx) }()
+	// Keep the fake hardware clock running until Drain finishes or times out.
+	tick := time.NewTicker(3 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-tick.C:
+			p.consume(120)
+		}
+	}
+}
+
 func TestMixerIndependentFlushDrainGainAndConsumption(t *testing.T) {
 	p := &mixerPCM{}
 	m := linux.NewMixer(p, testMixAhead)
@@ -340,10 +357,7 @@ func TestMixerPlays48kVoiceWithoutInterpolation(t *testing.T) {
 	if err := m.Write48k(ctx, []int16{12000, -4000, -12000, 7000}); err != nil {
 		t.Fatal(err)
 	}
-	drained := make(chan error, 1)
-	go func() { drained <- m.Drain(ctx) }()
-	pump(p, 3*testMixAhead)
-	if err := <-drained; err != nil {
+	if err := drainVoice(ctx, p, m); err != nil {
 		t.Fatal(err)
 	}
 	heard := p.heardPCM()
@@ -359,6 +373,8 @@ func TestMixerVoiceInterpolationRejectsImagingAndFailsClosed(t *testing.T) {
 	m := linux.NewMixer(p, testMixAhead)
 	defer m.Close()
 	m.SetVolume(1)
+	// The mixer may fill the PCM buffer with idle silence before voice arrives.
+	p.waitBuffered(t, testMixAhead)
 	samples := make([]int16, 1600)
 	for i := range samples {
 		samples[i] = int16(10000 * math.Sin(2*math.Pi*1000*float64(i)/16000))
@@ -368,16 +384,15 @@ func TestMixerVoiceInterpolationRejectsImagingAndFailsClosed(t *testing.T) {
 	if err := m.Write(ctx, samples); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- m.Drain(ctx) }()
-	// The shared clock may already have queued idle silence before Write.
-	pump(p, 6500)
-	if err := <-done; err != nil {
+	if err := drainVoice(ctx, p, m); err != nil {
 		t.Fatal(err)
 	}
 	s := p.heardPCM()
 	for len(s) >= 2 && s[0] == 0 && s[1] == 0 {
 		s = s[2:]
+	}
+	if len(s) < 2*4200 {
+		t.Fatalf("heard %d voice frames, need at least 4200 for the spectrum check", len(s)/2)
 	}
 	var signal, image complex128
 	// Ignore filter startup/tail. DFT bins derived from the input, not the filter.
