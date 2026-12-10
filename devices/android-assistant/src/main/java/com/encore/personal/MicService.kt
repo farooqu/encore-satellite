@@ -157,9 +157,8 @@ class MicService : Service() {
         }
         connectivity.registerDefaultNetworkCallback(callback)
         networkCallback = callback
-        // Keep an explicit wake session alive while the screen is off.
         wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:voice").apply { acquire() }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:voice")
         state = MicState(armed = true, wakeWord = wakeWord, status = "Waiting for Incubator")
         armedMic = this
         engine.observePresentation(PresentationObserver { observed ->
@@ -211,8 +210,8 @@ class MicService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MicActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val pause = PendingIntent.getService(this, 1, Intent(this, MicService::class.java).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "mic").setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("Encore voice is active")
-            .setContentText("Tap Stop voice to end the request or turn off wake-word listening.")
+            .setContentTitle("Encore voice is enabled")
+            .setContentText("Tap Stop voice to disconnect and turn off the mic.")
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setDeleteIntent(pause).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop voice", pause).build()).build()
     }
@@ -242,57 +241,69 @@ class MicService : Service() {
             val engine = runtime ?: return
             val io = audio ?: return
             val now = SystemClock.elapsedRealtime()
-            val ready = io.captureReady
-            if (ready) lastHealthy = now
+            val ready = capturing && io.captureReady
             if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled() ||
                 getSystemService(NotificationManager::class.java).getNotificationChannel("mic")?.importance == NotificationManager.IMPORTANCE_NONE) {
                 pause("The mic was turned off because its notification is disabled.")
                 return
             }
+            if (talkDeadline != 0L && now >= talkDeadline) {
+                cancelPendingTalk("Couldn't reach Incubator. Try again when connected.")
+            }
+            val snapshot = JSONObject(engine.snapshot(ready))
+            val connected = snapshot.optBoolean("connected")
+            val inCall = snapshot.optBoolean("active") && snapshot.optString("invocation").isNotEmpty()
+            // A call can retain an open mic through follow-ups, but only Talk or wake can open it.
+            val needsCapture = state.wakeWord || (connected && (talkDeadline != 0L || (capturing && inCall)))
+            wakeLock?.let {
+                val keepAwake = needsCapture || talkDeadline != 0L || snapshot.optBoolean("active")
+                if (keepAwake && !it.isHeld) it.acquire()
+                if (!keepAwake && it.isHeld) it.release()
+            }
+            if (capturing && !needsCapture) {
+                capturing = false
+                io.stopCapture()
+                // Let the queued final transcript reach the overlay before detaching it.
+                handler.post {
+                    if (runtime === engine && !state.wakeWord && talkDeadline == 0L && !snapshot().optBoolean("active"))
+                        PersonalAssistant.ready?.session?.invalidate(this@MicService, keepTranscript = true)
+                }
+            }
+            if (ready) lastHealthy = now
             if (capturing && now - lastHealthy > 2000) {
                 pause("${io.captureProblem}. The mic is off.")
                 return
             }
-            val snapshot = JSONObject(engine.snapshot(ready))
-            if (!capturing && (state.wakeWord || (talkDeadline != 0L && snapshot.optBoolean("connected")))) {
+            if (!capturing && needsCapture) {
                 capturing = true
                 lastHealthy = now
                 try {
                     io.startCapture({ pcm -> runCatching { engine.capture(pcm) } },
-                        { handler.post { if (audio === io) pause("Microphone unavailable. Check Android privacy settings.") } })
+                        { handler.post {
+                            if (audio === io && capturing && !io.captureReady)
+                                pause("Microphone unavailable. Check Android privacy settings.")
+                        } })
                 } catch (_: Exception) {
                     pause("Microphone unavailable. Check Android privacy settings.")
                     return
                 }
-            }
-            if (talkDeadline != 0L && now >= talkDeadline) {
-                cancelPendingTalk("Couldn't reach Incubator. Try again when connected.")
-                if (runtime !== engine) return
             }
             if (talkDeadline != 0L && snapshot.optBoolean("talk_ready")) {
                 startTalk(engine)
                 if (runtime === engine) handler.post(this)
                 return
             }
-            if (!state.wakeWord && talkDeadline == 0L && !snapshot.optBoolean("active")) {
-                // The observer has already queued the turn's final transcript under the engine lock.
-                handler.post {
-                    if (runtime === engine && !state.wakeWord && talkDeadline == 0L && !snapshot().optBoolean("active"))
-                        pause(keepTranscript = true)
-                }
-                handler.postDelayed(this, 150)
-                return
-            }
             val active = refreshVoice(snapshot)
-            state = state.copy(active = active, canTalk = snapshot.optBoolean("talk_ready"),
+            state = state.copy(active = active, canTalk = needsCapture && snapshot.optBoolean("talk_ready"),
                 status = when {
-                    !snapshot.optBoolean("connected") -> "Waiting for Incubator"
-                    !ready -> "Waiting for microphone"
+                    !connected -> "Waiting for Incubator"
+                    needsCapture && !ready -> "Waiting for microphone"
                     active -> when (snapshot.optString("phase")) {
                         "tentative", "listening" -> "Listening to your request"
                         "speaking" -> "Replying"
                         else -> "Working"
                     }
+                    !needsCapture -> "Connected · mic off"
                     snapshot.optBoolean("wake_ready") -> "Listening for your wake word"
                     !state.wakeWord -> "Ready to talk"
                     snapshot.optInt("wake_models") == 0 -> "No wake model · Talk is available"
@@ -357,8 +368,9 @@ class MicService : Service() {
         if (talkDeadline == 0L && problem.isEmpty()) return
         talkDeadline = 0
         state = state.copy(pendingTalk = false, problem = problem)
-        if (!state.wakeWord && !snapshot().optBoolean("active")) pause(problem)
-        else if (problem.isNotEmpty()) PersonalAssistant.ready?.session?.talkUnavailable(this, problem)
+        PersonalAssistant.ready?.session?.let {
+            if (problem.isNotEmpty()) it.talkUnavailable(this, problem) else it.invalidate(this)
+        }
     }
 
     internal fun setWakeWord(enabled: Boolean) {
@@ -369,18 +381,18 @@ class MicService : Service() {
     internal fun stopTurn() { if (state.pendingTalk) cancelPendingTalk() else runtime?.stop() }
     internal fun stopTurn(key: TurnKey) { runtime?.stopTurn(key.generation, key.turn) }
 
-    internal fun pause(problem: String = "", keepTranscript: Boolean = false) {
-        shutdown(problem, keepTranscript)
+    internal fun pause(problem: String = "") {
+        shutdown(problem)
         stopSelf()
     }
 
-    private fun shutdown(problem: String, keepTranscript: Boolean = false) {
+    private fun shutdown(problem: String) {
         handler.removeCallbacks(tick)
         handler.removeCallbacks(refreshRoute)
         talkDeadline = 0
         capturing = false
         if (problem.isNotEmpty()) PersonalAssistant.ready?.session?.talkUnavailable(this, problem)
-        PersonalAssistant.ready?.session?.invalidate(this, keepTranscript)
+        PersonalAssistant.ready?.session?.invalidate(this)
         if (armedMic === this) {
             armedMic = null
             PersonalAssistant.ready?.update(this, null)
@@ -408,7 +420,7 @@ class MicService : Service() {
     override fun onDestroy() { shutdown(""); super.onDestroy() }
 
     companion object {
-        // The service is alive for a manual request or explicit wake-word listening.
+        // Keep the Incubator connection after the first Talk or explicit wake-word start.
         internal var armedMic: MicService? = null
             private set
         const val WAKE_WORD = "com.encore.personal.WAKE_WORD"

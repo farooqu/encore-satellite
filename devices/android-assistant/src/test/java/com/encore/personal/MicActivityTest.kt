@@ -311,6 +311,13 @@ class MicActivityTest {
             assertFalse(wake.isChecked)
             capture(root, "replying")
 
+            activity.render(connected.copy(status = "Connected · mic off"))
+            assertFalse(wake.isChecked)
+            assertEquals("Talk", talk.text)
+            assertTrue(talk.isEnabled)
+            assertEquals(View.GONE, server.visibility)
+            capture(root, "connected-mic-off")
+
             activity.render(MicState())
             assertFalse(wake.isChecked)
             assertEquals("Talk", talk.text)

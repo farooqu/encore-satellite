@@ -55,19 +55,20 @@ using Android's ordinary sideloading confirmation. The debug app ID is
    You can also enter the IPv4 address Incubator connects **from** manually.
    The app remembers that address; reserve it in DHCP if applicable.
 2. Tap **Talk** and grant microphone and notification access. Wi-Fi is not
-   required after setup. For a request or while wake-word listening is enabled,
+   required after setup. Once you start Talk or turn on wake-word listening,
    the phone listens on TCP 6055 at the source address Android routes toward the
    saved server and only accepts that server's IPv4 address. Incubator must be
-   able to reach the phone, not just the reverse. A cold request may wait for
-   Incubator's next connection attempt; you can cancel while it waits.
+   able to reach the phone, not just the reverse. The first request may wait for
+   Incubator's next connection attempt. You can cancel while it waits; Encore
+   keeps the connection available for your next request.
    Over WireGuard, route the phone's tunnel IP from the Incubator host and point
    Incubator at the phone's tunnel IP and TCP 6055 if discovery does not cross
    the tunnel. The incoming source must still match the saved address; check
    it if your VPN or container uses NAT. Native Incubator is unauthenticated
    and unencrypted; the IP filter is not identity verification. Use a trusted
-   LAN or VPN and never port-forward the listener. On an untrusted network
-   without a trusted route to Incubator, do not start voice requests or leave
-   wake-word listening enabled: another device could use the same private IP.
+   LAN or VPN and never port-forward the listener. Use **Stop voice** before
+   moving to an untrusted network without a trusted route to Incubator: another
+   device could use the same private IP.
 3. **Listen for wake word** is optional and off by default. To use it, turn it
    on and select a wake word for the phone on Incubator's Wake words page.
    Bring your own compatible Micro Wake Word `.tflite` and
@@ -91,12 +92,12 @@ using Android's ordinary sideloading confirmation. The debug app ID is
 5. **Stop** cancels a request. Switching off **Listen for wake word** prevents
    new wakes without cancelling an existing request or follow-up. When wake-word
    listening is off, Encore opens the mic only after a manual request connects,
-   then releases it when the request ends. **Stop voice** in the Android
-   notification ends capture immediately. A network change or server outage
-   does not switch off wake-word listening; the service retries on network
-   changes and periodically. A disconnected request does not resume. Losing
-   microphone access or disabling the notification stops capture. Background
-   listening does not start automatically at boot or after process death.
+   then releases it when the request ends. The connection stays open with the
+   mic off. **Stop voice** in the Android notification closes the connection
+   and stops capture. Encore follows network changes and lets Incubator
+   reconnect after an outage. A disconnected request does not resume. Losing
+   microphone access during capture or disabling the notification stops the
+   service. Encore does not start automatically at boot or after process death.
 
 On an unlocked, interactive screen, a tentative wake requests a small,
 non-interactive cue above navigation immediately. The phone keeps capturing
@@ -127,8 +128,8 @@ their single reply, unnamed countdowns and legacy ringing name/count.
 Voice PE at `8ba314e` uses `responding` to change its LED effect and arm spoken
 Stop, and uses timer events for countdown LEDs and the ringing effect. Its ring
 doesn't display text. Personal Mic uses the phone screen for these optional
-captions and names without changing Stop, playback, or the manual-only
-connection lifetime below. The native TCP tests cover captions around PCM and
+captions and names without changing Stop, playback, or microphone capture.
+The native TCP tests cover captions around PCM and
 drain, turn fences, and legacy timers; the Personal Mic UI tests cover the
 rendered labels and captions.
 
@@ -142,10 +143,12 @@ discovers and dials that listener, then retries with backoff. Encore keeps that
 direction and chooses a new listen address when the OS route changes rather
 than opening a wildcard listener. Voice PE's Action button sends a `manual`
 call independently of ordinary wake recognition. Encore does the same for Talk
-and the Android shortcut, but makes background capture opt-in and closes the
-manual-only connection at the end of a request to avoid keeping an idle phone's
-microphone and foreground service active. This can make cold Talk slower than
-the always-connected Voice PE. Spoken Stop remains available during eligible
+and the Android shortcut. Like Voice PE, Encore keeps the connection between
+requests while enabled. Unlike Voice PE, Encore waits for the first Talk or
+explicit wake-word start instead of listening at boot, and releases Android's
+microphone between calls unless wake-word listening is on. This keeps the
+phone's mic off by default without paying Incubator's retry delay each turn.
+Spoken Stop remains available during eligible
 replies if Incubator has supplied its model. The phone does not advertise
 Live Monitor, monitor AEC, or intercom, and ignores intercom requests: using the
 phone as a personal assistant does not grant other rooms access to its mic.
@@ -156,8 +159,10 @@ itself as a server. These are source findings, not a phone test.
 To verify on a phone, save the server once. With wake-word listening off, try
 Talk and the Android shortcut on Wi-Fi and on cellular with WireGuard routed
 both ways. Check that the microphone indicator appears for the request and
-clears at the end, including after follow-ups. Cancel while connecting and
-confirm no request starts later. Turn on wake-word listening, disconnect the VPN
+clears at the end, including after follow-ups. Verify that Incubator still shows
+the satellite connected and that a second Talk starts without a new connection.
+Cancel while connecting and confirm no request starts later. Tap **Stop voice**
+and verify the socket closes. Turn on wake-word listening, disconnect the VPN
 while off Wi-Fi, and confirm the switch stays on. Return to Wi-Fi and confirm
 wake and Talk recover without touching the switch. Repeat with the screen off
 and check microphone contention, audio routing, battery, and heat.

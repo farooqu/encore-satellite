@@ -268,6 +268,22 @@ func testPersonalMicVoice(t *testing.T, rate int32) {
 	default:
 		t.Fatal("reply drained without reaching Assistant playback")
 	}
+	send(0x13, []byte(`{"reason":"done"}`))
+	for state := readPresentation(); state.Active; state = readPresentation() {
+	}
+	// Android releases capture after the turn, but the socket must still carry
+	// the next manual request once capture is ready again.
+	if err := json.Unmarshal([]byte(r.Snapshot(false)), &snapshot); err != nil || !snapshot.Connected ||
+		snapshot.Generation != follow.Generation || snapshot.Active || snapshot.CaptureReady || snapshot.TalkReady {
+		t.Fatalf("expected the original idle session without capture: %+v (%v)", snapshot, err)
+	}
+	if err := r.Talk(); err != nil {
+		t.Fatalf("second Talk on the same connection: %v", err)
+	}
+	if call := receive(2); !bytes.Contains(call, []byte(`"wake_word":"manual"`)) {
+		t.Fatalf("second Talk did not start a manual call: %s", call)
+	}
+
 	r.Close()
 	if err := json.Unmarshal([]byte(r.Snapshot(true)), &snapshot); err != nil || snapshot.Connected || snapshot.TalkReady || !snapshot.Muted {
 		t.Fatalf("pause left the session listening: %+v (%v)", snapshot, err)
