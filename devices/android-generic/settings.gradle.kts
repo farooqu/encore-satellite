@@ -1,5 +1,12 @@
 pluginManagement {
-    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    repositories {
+        google {
+            // Kotlin publishes its plugin markers and implementation to Maven Central.
+            content { excludeGroupAndSubgroups("org.jetbrains.kotlin") }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
