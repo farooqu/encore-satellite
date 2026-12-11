@@ -138,7 +138,7 @@ class EncoreService : Service() {
                             val current = mutable.value
                             focus.update(current.voiceActive || (current.music.playing && !current.music.stopped),
                                 resume = newVoiceActivity && current.voiceActive)
-                            music?.duck(current.voiceActive)
+                            music?.duck(current.speakerActive)
                         }.onFailure {
                             engine.setMonitorVisible(mutable.value.monitorId, false)
                             audio.clearVisualization()
@@ -308,7 +308,8 @@ class EncoreService : Service() {
         val current = mutable.value
         val keepAlert = phase == "muted" && current.alertVisible
         val keepOutput = keepAlert && current.outputOwner == "alert"
-        mutable.value = current.copy(phase = phase, muted = muted, inhibited = true, voiceActive = keepAlert, announcing = false,
+        mutable.value = current.copy(phase = phase, muted = muted, inhibited = true,
+            voiceActive = keepAlert, speakerActive = keepAlert, announcing = false,
             alert = keepAlert && current.alert, outputState = if (keepOutput) current.outputState else "", outputOwner = if (keepOutput) "alert" else "",
             input = "", inputOpen = false, heard = "", reply = "", speakerName = "", speakerRGB = emptyList(),
             level = 0f, waveform = emptyList(), playbackLevel = null, talkAllowed = false, talkReady = false, wakeReady = false)
@@ -414,7 +415,7 @@ class EncoreService : Service() {
                 music = it
                 it.interrupted(!focus.focused)
                 it.stopped(musicStop.stopped)
-                it.duck(mutable.value.voiceActive)
+                it.duck(mutable.value.speakerActive)
                 runtime?.setSendspinPairing(pairingHost.pairingClientId, pairingHost.pairingToken())
                 it.connect(endpoint)
             }

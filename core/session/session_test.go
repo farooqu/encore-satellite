@@ -96,9 +96,15 @@ func TestRemoteCaptureFollowsExactIndicator(t *testing.T) {
 	if err := e.ReportWake(generation, old, report); err != nil {
 		t.Fatal("confirmed monitor rejected telemetry", err)
 	}
+	if s := e.Snapshot(); !s.Active || s.SpeakerActive {
+		t.Fatal("passive monitor should claim recording, not speaker priority", s)
+	}
 	id, err := e.SetMonitor(generation, true, true, 2)
 	if err != nil || id == 0 || id == old {
 		t.Fatalf("replacement monitor: id=%d err=%v", id, err)
+	}
+	if s := e.Snapshot(); !s.Active || !s.SpeakerActive {
+		t.Fatal("intercom should claim speaker priority even before incoming audio", s)
 	}
 	var seq uint64
 	feed := func(sample int16) {
@@ -164,7 +170,7 @@ func TestVoiceActivityCoversListeningThroughPhysicalDrain(t *testing.T) {
 	if !active.Load() {
 		t.Fatal("wire end released ducking before physical drain")
 	}
-	if s := e.Snapshot(); !s.Active || s.Output.State != "draining" || s.Output.Owner != "voice" || !s.Output.Received || s.TalkAllowed {
+	if s := e.Snapshot(); !s.Active || !s.SpeakerActive || s.Output.State != "draining" || s.Output.Owner != "voice" || !s.Output.Received || s.TalkAllowed {
 		t.Fatal("draining output was hidden by wire completion", s)
 	}
 	close(p.release)
@@ -174,7 +180,7 @@ func TestVoiceActivityCoversListeningThroughPhysicalDrain(t *testing.T) {
 	if active.Load() {
 		t.Fatal("finished turn retained ducking")
 	}
-	if s := e.Snapshot(); s.Active || s.Output.State != "" {
+	if s := e.Snapshot(); s.Active || s.SpeakerActive || s.Output.State != "" {
 		t.Fatal("drained output retained presentation ownership", s)
 	}
 	_ = e.StartManual()

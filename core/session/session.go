@@ -149,6 +149,7 @@ func (e *Engine) snapshot() presentation.State {
 		return s
 	}
 	s.Announcing = e.announcing && !s.Muted
+	s.SpeakerActive = e.voiceActive
 	s.Active = e.active || e.outputOpen || s.Announcing || s.Alert || s.MonitorID != 0
 	s.TalkAllowed = !s.Inhibited && !s.Active
 	// This is engine permission only. Incubator additionally checks whether

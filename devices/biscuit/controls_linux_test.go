@@ -186,6 +186,30 @@ func buttonMusic(t *testing.T) (*speaker, func() int16) {
 	return s, sample
 }
 
+func TestPassiveMonitorKeepsMusicAtSelectedVolume(t *testing.T) {
+	s, sample := buttonMusic(t)
+	e := session.New(s)
+	e.SetActivityHandler(s.SetVoiceActive)
+	g, err := e.Attach(&buttonLink{commands: make(chan string, 16)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.SetMonitor(g, true, false, 1)
+	if err != nil || id == 0 {
+		t.Fatalf("passive monitor: id=%d err=%v", id, err)
+	}
+	e.ConfirmMonitor(id)
+	// Change volume to ensure we measure a fresh sample written during monitoring.
+	if err := s.setOutputVolume(25); err != nil {
+		t.Fatal(err)
+	}
+	buttonWait(t, "passive monitor changed selected music volume", func() bool { return sample() == 3000 })
+	if _, err := e.SetMonitor(g, true, true, 2); err != nil {
+		t.Fatal(err)
+	}
+	buttonWait(t, "intercom did not duck music", func() bool { return sample() == 600 })
+}
+
 func TestButtonsVolumeTapHoldReleaseAndLimits(t *testing.T) {
 	s, sample := buttonMusic(t)
 	e := session.New(s)

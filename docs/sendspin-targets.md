@@ -90,9 +90,12 @@ for player and area setup and the other music commands.
   music. Dismissing either can silence music on the Dot. If the queue is
   playing but the Dot is silent, press **Action** again to resume local sound.
 - **Voice over music:** Encore lowers music to 20% of its current volume during
-  a voice turn, announcement, or ringing timer. A running countdown doesn't
-  lower it. Voice activity doesn't pause the Music Assistant group or restart
-  local playback after you stop music or turn off mic privacy.
+  a voice turn, intercom, announcement, or ringing timer. Passive monitoring,
+  including Live Monitor and Teach Wake Word, leaves music at its selected
+  volume, as does a running countdown. This matches when
+  [Voice PE at `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L1010-L1027)
+  lowers music. Voice activity doesn't pause the Music Assistant group or
+  restart local playback after you stop music or turn off mic privacy.
 
 Android plays music on a separate audio track. The Dot uses a shared Linux
 audio mixer with separate voice and music queues. If stopping voice clears

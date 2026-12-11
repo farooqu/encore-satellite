@@ -64,6 +64,8 @@ type State struct {
 	TalkAllowed bool    `json:"talk_allowed"` // engine permission, not capture health
 	WakeAllowed bool    `json:"wake_allowed"` // engine permission, not model readiness
 
+	SpeakerActive bool `json:"speaker_active"` // speaker priority excludes passive monitoring
+
 	// The Incubator adapter fills these using its connection-local ordinary
 	// models and an explicit host capture-health fact. Engine snapshots alone
 	// do not claim that a healthy microphone or an ordinary model exists.

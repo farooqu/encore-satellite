@@ -112,6 +112,18 @@ func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 		t.Fatalf("unexpected frame before recording indicator: %v", err)
 	}
 	r.SetMonitorVisible(int64(id), true)
+	var snapshot struct {
+		Voice struct {
+			Active        bool  `json:"active"`
+			SpeakerActive *bool `json:"speaker_active"`
+		} `json:"voice"`
+	}
+	if err := json.Unmarshal([]byte(r.Snapshot(true)), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.Voice.Active || snapshot.Voice.SpeakerActive == nil || *snapshot.Voice.SpeakerActive {
+		t.Fatal("Android should present passive monitoring without ducking music")
+	}
 	for i := range 6 {
 		pcm := make([]byte, 640)
 		pcm[0] = byte(43 + i)
