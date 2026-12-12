@@ -83,6 +83,7 @@ type Engine struct {
 	intercom                        bool
 	invocation                      string
 	heardFinal                      bool
+	callProgress                    callMilestone
 	responsePending                 bool
 	outputOwner                     string
 	outputAccepted, outputDraining  bool
@@ -597,7 +598,7 @@ func (e *Engine) start(detection wake.Detection, pre []int16) error {
 	}
 	e.resetOutput()
 	e.state.Heard, e.state.Reply, e.state.Reason = "", "", ""
-	e.heardFinal = false
+	e.heardFinal, e.callProgress = false, callStarted
 	e.state.Speaker = presentation.Speaker{}
 	e.turn++
 	e.invocation = "wake"
@@ -646,8 +647,26 @@ func (e *Engine) start(detection wake.Detection, pre []int16) error {
 
 const callTimeout = 30 * time.Second
 
-// Only successful speaker writes for the accepted reply buy more time, not
-// captions, incoming microphone audio, or merely starting a write or drain.
+type callMilestone uint8
+
+const (
+	callStarted callMilestone = iota
+	callProcessing
+	callRecognized
+	callResponding
+)
+
+// The app can skip milestones. Duplicates and late earlier events still carry
+// presentation data, but only forward progress buys another window.
+func (e *Engine) noteCallProgress(milestone callMilestone) {
+	if e.runStarted && milestone > e.callProgress {
+		e.callProgress = milestone
+		e.callDeadline = time.Now().Add(callTimeout)
+	}
+}
+
+// During playback, only successful speaker writes for the accepted reply buy
+// more time, not captions or merely starting a write or drain.
 func (e *Engine) noteReplyPlayback() {
 	if e.active && e.runStarted && e.state.Phase == "speaking" && e.outputOwner == "voice" {
 		e.callDeadline = time.Now().Add(callTimeout)
@@ -920,6 +939,7 @@ func (e *Engine) Handle(generation uint64, event Event) error {
 		if e.outputOpen || e.state.Phase == "speaking" || e.state.Phase == "error" {
 			break
 		}
+		e.noteCallProgress(callProcessing)
 		e.state.Phase = "working"
 		e.state.Speaker = event.Speaker
 	case "transcript":
@@ -929,11 +949,13 @@ func (e *Engine) Handle(generation uint64, event Event) error {
 		}
 	case "recognized":
 		if e.active {
+			e.noteCallProgress(callRecognized)
 			e.state.Heard = event.Text
 			e.heardFinal = true
 		}
 	case "responding":
 		if e.active {
+			e.noteCallProgress(callResponding)
 			e.state.Phase, e.state.Reply = "speaking", event.Text
 			e.responsePending = !e.outputOpen
 		}
