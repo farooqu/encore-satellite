@@ -151,10 +151,8 @@ jobs:
             ~/.m2/repository/org/robolectric/android-all-instrumented
           # build-android pins SendspinDroid, whose checkout supplies Gradle and shared modules.
           key: android-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devices/android-generic/**/*.gradle.kts', 'devices/android-generic/gradle.properties', 'devices/android-generic/build-android') }}
-          # Borrow downloaded dependencies, not task outputs. Save under this app's own key.
           restore-keys: |
             android-maven-v1-${{ runner.os }}-${{ runner.arch }}-
-            android-assistant-maven-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Regenerate engine, assemble, test and lint
         if: github.event_name != 'workflow_run' || steps.dev.outputs.revision != ''
         run: devices/android-generic/build-android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug

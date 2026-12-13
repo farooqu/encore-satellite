@@ -7,11 +7,10 @@ import subprocess
 
 import biscuit_dev
 
-PREFIXES = {"android-generic": "android-tablet", "biscuit": "biscuit", "android-assistant": "android-assistant"}
+PREFIXES = {"android-generic": "android-tablet", "biscuit": "biscuit"}
 PLAIN = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 DEV = PLAIN + r"-dev\.[1-9][0-9]*"
-LEGACY_TAGS = {"android-generic": "android-" + PLAIN, "biscuit": "biscuit-" + PLAIN,
-               "android-assistant": r"android-assistant-r[1-9][0-9]*"}
+LEGACY_TAGS = {"android-generic": "android-" + PLAIN, "biscuit": "biscuit-" + PLAIN}
 
 
 def resolve(legacy, train):
@@ -32,6 +31,9 @@ def trains(source):
     if not entries:
         return {}
     policy = json.loads(subprocess.check_output(["git", "show", f"{source}:release/dev-trains.json"], cwd=biscuit_dev.ROOT))
+    if isinstance(policy, dict):
+        # Older Tablet and Biscuit source commits can still contain the retired train.
+        policy.pop("android-assistant", None)
     if not isinstance(policy, dict) or set(policy) - PREFIXES.keys() or not all(isinstance(v, dict) for v in policy.values()):
         raise ValueError("invalid product Dev train policy")
     return policy
@@ -55,7 +57,7 @@ def product_identity(source, target, stable_version=None):
         raise ValueError(f"unknown product {target}")
     legacy = biscuit_dev.identity(source)
     value = resolve(legacy, trains(source).get(target))
-    policy = stable_builds(source) if target != "android-assistant" else None
+    policy = stable_builds(source)
     if policy:
         first = policy["first_revision"]
         if legacy[1] >= first:

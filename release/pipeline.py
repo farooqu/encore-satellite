@@ -485,22 +485,6 @@ def stable_record(binding, label, plan):
             "baseline": plan["baseline"], "previous": plan["previous"]}
 
 
-def assistant_stable_record(directory, plan, certificate, aapt, apksigner):
-    target, source = "android-assistant", plan["source"]
-    candidate = product_identity(source, target)
-    apk = directory / "encore-satellite-assistant.apk"
-    badging = run(aapt, "dump", "badging", str(apk)).decode()
-    require(f"package: name='com.encore.personal' versionCode='{candidate['revision']}' versionName='{candidate['version']}'" in badging,
-            "Assistant APK differs from the approved Dev identity")
-    certs = re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$",
-                       run(apksigner, "verify", "--print-certs", str(apk)).decode(), re.M)
-    require(certs == [certificate], "unexpected Assistant APK signer")
-    sha = digest(apk)
-    require(f"{sha}  {apk.name}" in (directory / "SHA256SUMS").read_text().splitlines(), "Assistant APK differs from retained checksum")
-    return stable_record({"target": target, "source": source, "revision": candidate["revision"], "artifact_sha256": sha,
-                          "dev_tag": f"{PREFIXES[target]}-v{candidate['version']}"}, candidate["version"], plan)
-
-
 def metadata(receipt, channel, issued, expires, *, promotion=None):
     require(channel in {"dev", "stable"}, "invalid channel")
     stable_build = receipt["built_channel"] == "stable"
@@ -724,12 +708,6 @@ def main():
     signer.add_argument("directory", type=Path)
     signer.add_argument("--key", type=Path, required=True)
     signer.add_argument("--receipt-sha256", help="independently reviewed receipt hash; required for ARM64")
-    assistant = commands.add_parser("assistant-stable-record", help="verify and describe a Stable sideload of the exact retained APK")
-    assistant.add_argument("directory", type=Path)
-    assistant.add_argument("--plan", type=Path, required=True)
-    assistant.add_argument("--certificate-sha256", required=True)
-    assistant.add_argument("--aapt", default="aapt")
-    assistant.add_argument("--apksigner", default="apksigner")
     for name in ("verify", "publish", "feed", "stage-feed", "stable-record"):
         sub = commands.add_parser(name)
         sub.add_argument("directory", type=Path)
@@ -760,8 +738,6 @@ def main():
         prepare(read_json(args.spec), args.output, args.aapt, args.apksigner)
     elif args.command == "prepare-native-ci":
         prepare_native_ci(args.build, args.output, args.stable_version)
-    elif args.command == "assistant-stable-record":
-        print(canonical(assistant_stable_record(args.directory, read_json(args.plan), args.certificate_sha256, args.aapt, args.apksigner)).decode())
     elif args.command == "inspect-android":
         receipt = {"target": "android-generic", "revision": args.revision,
                    "core_version": args.core_version or read_json(ROOT / "release/targets.json")["core_version"]}

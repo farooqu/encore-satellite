@@ -1,5 +1,0 @@
-<resources>
-    <string name="app_name">Encore Satellite Assistant</string>
-    <!-- Older versions can replace the system speech recognizer with the assistant's. -->
-    <bool name="assistant_overlay">false</bool>
-</resources>

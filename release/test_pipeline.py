@@ -509,7 +509,7 @@ class PipelineTests(unittest.TestCase):
         dev = pipeline.verify_jws(self.feed("dev"), pipeline.ANDROID_FEED_TYPE, self.public)
         self.assertEqual((dev["display_version"], dev["version"], dev["core_version"]), (label, label, core))
         self.assertTrue(dev["url"].endswith(f"/android-tablet-v{label}/app.apk"))
-        for product, tag in (("biscuit", "biscuit-v0.10.0-dev.1"), ("android-assistant", "android-assistant-v0.10.0-dev.1")):
+        for product, tag in (("biscuit", "biscuit-v0.10.0-dev.1"), ("android-generic", "android-tablet-v0.10.0-dev.1")):
             self.assertEqual(product_versions.dev_tag_target(tag), product)
             self.assertIsNone(product_versions.dev_tag_target(tag.split("-dev.")[0]))
 
@@ -651,17 +651,20 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["notes"], expected)
 
     def test_dev_plan_opens_train_even_if_legacy_release_has_the_same_base(self):
-        legacy = self.source
-        self.git("tag", "android-assistant-r1000000090", legacy)
-        target = "android-assistant"
         policy = self.repo / "release/dev-trains.json"
+        policy.write_text(json.dumps({"android-assistant": {"base": "0.10.0", "first_revision": 1000000090, "ordering_major": 1}}))
+        self.git("add", str(policy))
+        self.git("commit", "-qm", "chore(release): pin the old Personal train")
+        legacy = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "android-0.10.0", legacy)
+        target = "android-generic"
         policy.write_text(json.dumps({target: {"base": "0.10.0", "first_revision": 1000000091, "ordering_major": 1}}))
         self.git("add", str(policy))
-        self.git("commit", "-qm", "chore(release): open Assistant Dev train")
+        self.git("commit", "-qm", "chore(release): open Tablet Dev train")
         source = self.git("rev-parse", "HEAD").strip()
         registry, _ = inventory()
-        release = {"tag_name": "android-assistant-r1000000090", "immutable": True, "draft": False,
-                   "prerelease": True, "assets": [{"name": name} for name in ("encore-satellite-assistant.apk", "SHA256SUMS")]}
+        release = {"tag_name": "android-0.10.0", "immutable": True, "draft": False,
+                   "prerelease": True, "assets": [{"name": name} for name in ("receipt.json", "receipt.jws")]}
         with (patch.object(dev_plan, "ROOT", self.repo), patch.object(check, "ROOT", self.repo),
               patch.object(biscuit_dev, "ROOT", self.repo),
               patch.object(biscuit_dev, "identity", side_effect=lambda sha: ("0.10.0", 1000000090 + (sha != legacy))),
@@ -680,7 +683,8 @@ class PipelineTests(unittest.TestCase):
             return self.git("rev-parse", "HEAD").strip()
 
         base = commit("chore: start Stable baseline", "README.md")
-        contract = ("feat(sendspin): share playback controls\n\nRelease-Targets: android-assistant\n"
+        contract = ("feat(sendspin): share playback controls\n\nRelease-Targets: android-generic\n"
+                    "Release-Note-android-generic: share controls across speakers\n"
                     "Version-Bumps: android-generic=minor, biscuit=patch")
         commit(contract, "core/session/session.go")
         commit("fix(android): reconnect", "devices/android-generic/Host.kt")
@@ -697,8 +701,10 @@ class PipelineTests(unittest.TestCase):
             tablet = preview("android-generic")
             self.assertEqual((tablet["bump"], tablet["version"], tablet["next_dev_base"]), ("minor", "0.11.0", "0.11.1"))
             self.assertEqual(tablet["review_commits"], [])
-            self.assertEqual(preview("biscuit")["version"], "0.10.5")
-            self.assertIsNone(preview("android-assistant")["version"])
+            self.assertIn("- Share controls across speakers", tablet["changelog"])
+            biscuit = preview("biscuit")
+            self.assertEqual(biscuit["version"], "0.10.5")
+            self.assertNotIn("Share", biscuit["changelog"])
             self.assertEqual(preview("android-generic", breaking, candidate)["version"], "1.0.0")
             self.assertIsNone(preview("biscuit", breaking, candidate)["version"])
 
@@ -741,7 +747,7 @@ class PipelineTests(unittest.TestCase):
 
         docs_plan = plan(docs)
         self.assertEqual(docs_plan["targets"], [])
-        self.assertEqual(docs_plan["changelog"].count("No build"), 3)
+        self.assertEqual(docs_plan["changelog"].count("No build"), 2)
         android_plan = plan(android_tip)
         self.assertEqual(android_plan["targets"], [android])
         self.assertIn("## Biscuit\n\n- No build", android_plan["changelog"])
@@ -766,6 +772,11 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn("Update native OTA", shared["target_changelogs"][android])
         publish("android-0.1.7", shared_tip)
         publish("biscuit-0.1.7", shared_tip)
+        personal_tip = commit("fix(android-assistant): keep wake cue local", "devices/android-assistant/Mic.kt")
+        self.git("tag", "android-assistant-r1", personal_tip)
+        releases.append({"tag_name": "android-assistant-r1", "immutable": True, "draft": False,
+                         "assets": [{"name": "encore-satellite-assistant.apk"}, {"name": "SHA256SUMS"}]})
+        self.assertEqual(plan(personal_tip)["targets"], [])
         rook_tip = commit("feat(rook): add a board kernel", "devices/rook/packaging/rook.dts")
         self.assertEqual(plan(rook_tip)["targets"], [])
         policy_tip = commit("fix(release): classify Rook independently", "release/check.py")
@@ -814,84 +825,6 @@ class PipelineTests(unittest.TestCase):
             for metadata, previous in feeds.values():
                 self.assertEqual((site / metadata["target"] / "incubator/dev.jws").read_bytes(), previous)
         self.assertEqual([feeds[target][0]["revision"] for target in (android, biscuit)], [1000000003, 1000000004])
-
-    def test_assistant_uses_its_own_published_baseline_and_shared_audio_inputs(self):
-        def commit(subject, *paths):
-            for path in paths:
-                file = self.repo / path
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(subject)
-            self.git("add", *paths)
-            self.git("commit", "-qm", subject)
-            return self.git("rev-parse", "HEAD").strip()
-
-        def published(tag, source, *assets, draft=False):
-            self.git("tag", tag, source)
-            return {"tag_name": tag, "immutable": not draft, "draft": draft,
-                    "assets": [{"name": name} for name in assets]}
-
-        assistant = "android-assistant"
-        assistant_assets = ("encore-satellite-assistant.apk", "SHA256SUMS")
-        commit("fix(core): old change before Assistant", "core/session/history.go")
-        base = commit("fix(assistant): ship first mic host", "devices/android-assistant/build-android")
-        releases = [published("android-assistant-r1", base, *assistant_assets)]
-        assistant_tip = commit("fix(assistant): keep wake cue local", "devices/android-assistant/Mic.kt")
-        releases.append(published("android-assistant-r2", assistant_tip, *assistant_assets, draft=True))
-        # A later Tablet release cannot consume the unshipped Assistant fix.
-        tablet_tip = commit("fix(tablet): redraw dashboard", "devices/android-generic/Tablet.kt")
-        releases.append(published("android-0.1.4", tablet_tip, "receipt.json", "receipt.jws"))
-        releases.append(published("biscuit-0.1.4", tablet_tip, "receipt.json", "receipt.jws"))
-        mixed = commit("fix(tablet): change layout and adjust shared voice host",
-                       "devices/android-generic/Layout.kt", "platforms/android/src/main/java/host/AudioIo.kt")
-        commit("feat(tablet): improve display and voice\n\n"
-               "Release-Note-android-assistant: remember the last microphone setting\n"
-               "Release-Note-android-generic: restore the dashboard on launch",
-               "devices/android-generic/Dashboard.kt", "platforms/android/src/main/java/host/AudioIo.kt")
-        shared_tip = commit("fix(android): avoid clipping echo reference\n\nBREAKING CHANGE: reset audio settings",
-                            "platforms/android/src/main/cpp/voice_aec.cpp")
-        registry, _ = inventory()
-        armed = list(dev_plan.TARGETS)
-        with (patch.multiple(dev_plan, ROOT=self.repo, ANCHOR=self.source), patch.object(check, "ROOT", self.repo),
-              patch.multiple(biscuit_dev, ROOT=self.repo, ANCHOR=self.source, SEMVER_BASE=base)):
-            initial = dev_plan.plan(base, [], registry, armed)["target_changelogs"][assistant]
-            self.assertIn("Ship first mic host", initial)
-            self.assertNotIn("old change before Assistant", initial)
-            self.assertEqual(dev_plan.plan(tablet_tip, releases, registry, armed)["targets"],
-                             ["android-generic", "biscuit", assistant])
-            result = dev_plan.plan(shared_tip, releases, registry, armed)
-            self.assertEqual(result["targets"], ["android-generic", assistant])
-            notes = result["target_changelogs"]
-            self.assertIn("### Breaking changes\n\n- Avoid clipping echo reference", notes[assistant])
-            self.assertIn("### Features\n\n- Remember the last microphone setting", notes[assistant])
-            self.assertIn("### Fixes\n\n- Keep wake cue local", notes[assistant])
-            self.assertIn(f"### Other changes\n\n- Changes spanning multiple products ([{mixed[:10]}]", notes[assistant])
-            self.assertIn(f"/compare/{base}...{shared_tip}", notes[assistant])
-            self.assertNotIn(".kt", notes[assistant])
-            self.assertNotIn("Change layout", notes[assistant])
-            self.assertNotIn("Restore the dashboard", notes[assistant])
-            self.assertNotIn("Redraw dashboard", notes[assistant])
-            self.assertIn("### Features\n\n- Restore the dashboard on launch", notes["android-generic"])
-            self.assertNotIn("Remember the last microphone setting", notes["android-generic"])
-            self.assertNotIn("Keep wake cue local", notes["android-generic"])
-            self.assertEqual(dev_plan.assistant_changelog(shared_tip, releases, registry), notes[assistant])
-            releases.append(published("android-assistant-r3", shared_tip, *assistant_assets))
-            tablet_only = commit("fix(tablet): sharpen dashboard\n\nRelease-Targets: android-generic, biscuit",
-                                 "devices/android-generic/Tablet.kt")
-            self.assertEqual(dev_plan.plan(tablet_only, releases, registry, armed)["targets"], ["android-generic"])
-
-            self.assertEqual(dev_plan.affected(["devices/rook/packaging/rook.dts",
-                                                "release/dev_plan.py", "release/test_pipeline.py"], registry), set())
-            self.assertEqual(dev_plan.affected(["release/targets.json"], registry),
-                             {"android-generic", "biscuit", "lab-linux-amd64"})
-
-            sendspin = commit("feat(sendspin): add Sendspin playback\n\nRelease-Targets: android-generic, biscuit",
-                              "core/music.go", "devices/biscuit/Music.go", "devices/android-generic/Music.kt")
-            result = dev_plan.plan(sendspin, releases, registry, armed)
-            self.assertEqual(result["targets"], armed)  # Assistant uses the shared input and still builds.
-            for target in ("android-generic", "biscuit"):
-                features = result["target_changelogs"][target].partition("### Features\n\n")[2].split("\n\n", 1)[0]
-                self.assertIn(f"- Add Sendspin playback ([{sendspin[:10]}]", features)
-            self.assertNotIn(f"/commit/{sendspin}", result["target_changelogs"][assistant])
 
     def test_commit_check_grandfathers_base_but_rejects_invalid_history_at_valid_tip(self):
         resolver = self.repo / "release/biscuit_dev.py"

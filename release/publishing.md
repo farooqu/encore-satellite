@@ -27,11 +27,11 @@ feed untouched. Its next build can skip Dev suffixes and OTA revisions.
 The **CI · Repository checks** summary shows the combined changelog, including an explicit
 **No build** for each skipped target. The shared `dev-release-plan` artifact
 also carries separate release notes per selected target. Each GitHub release
-and, for Tablet and Biscuit, each automatic Dev OTA entry uses only its own
+and each automatic Dev OTA entry uses only its own
 target's highlights: breaking changes, features, fixes (including reverts),
 and performance. Maintenance commits stay in the full source comparison, which
-can include other targets' changes. The Assistant remains a sideload APK with no
-OTA feed. Both old and new immutable Dev releases remain valid baselines.
+can include other targets' changes. Both old and new immutable Dev releases
+remain valid baselines for Tablet and Biscuit.
 Reviewed manual candidate builds remain available and do not automatically
 publish or promote Stable.
 
@@ -41,7 +41,6 @@ publish or promote Stable.
 | --- | --- | --- | --- |
 | Android Tablet (`android-generic`) | `android-0.x.y` | `android-tablet-v0.10.0-dev.1` | `android-tablet-v0.10.0` |
 | Biscuit (`biscuit`) | `biscuit-0.x.y` | `biscuit-v0.10.0-dev.1` | `biscuit-v0.10.0` |
-| Android Assistant (`android-assistant`) | `android-assistant-r…` | `android-assistant-v0.10.0-dev.1` | `android-assistant-v0.10.0` |
 
 Dev advances only `-dev.N`. A train derives its suffix from the package's
 first-parent revision minus `first_revision`, plus one. A rerun of the same
@@ -62,11 +61,6 @@ the legacy installed ordering floors. Pin the source before qualifying the
 compatible devices before opening publication. A source that missed `.1` can
 be retried at the same SHA; do not move the counter origin.
 
-For Assistant, dispatch **Android Assistant · Checks and Dev release** on
-protected `main` with `sign_only=true` and `publish=false`. The workflow uses
-the exact source-derived APK identity and protected Android signer, and returns
-an Actions artifact without creating a tag or GitHub release.
-
 Tablet and Biscuit still require **both** a higher revision and a higher signed
 `core_version`. New builds use `<ordering_major>.0.<revision>` only for
 ordering and artifact identity. The signed `display_version` is what the new
@@ -78,8 +72,7 @@ Do not lower signed versions or bypass the device's OTA compatibility rules.
 ### Build and release Stable
 
 Use **Release Stable** for Android Display and Biscuit. It builds the version
-users will see installed. It never relabels a Dev package. Android Assistant
-does not use this workflow.
+users will see installed. It never relabels a Dev package.
 
 1. Start from the tip of `main`. Find the product's previous immutable Stable
    GitHub release and use its tag's commit as the baseline. Run
@@ -128,16 +121,14 @@ a reviewed JSON map of SHA to `none`, `patch`, `minor` or `major` for this produ
 
 1. Download the exact immutable Dev release and independently verify the
    source/tag, signing identity and qualification. Save the reviewed preview
-   JSON. For Tablet and Biscuit, run `release/pipeline.py stable-record`
+   JSON. Run `release/pipeline.py stable-record`
    with the retained directory, `--plan`, `--public-key` and `--receipt-sha256`.
-   For Assistant use `assistant-stable-record` with the directory, `--plan`,
-   `--certificate-sha256` and Android build tools. Both print `promotion.json`
-   without publishing anything.
+   It prints `promotion.json` without publishing anything.
 2. With release approval, publish an immutable non-prerelease at the record's
    Stable tag and exact source, with `promotion.json`, reviewed notes and links
    to the existing immutable Dev downloads and matching source kits. Use the
-   same product title prefixes (`Android`, `Biscuit ARM64`, `Encore Satellite
-   Assistant`). Do not rebuild or rename an APK or ZIP. Its installed label
+   same product title prefixes (`Android`, `Biscuit ARM64`). Do not rebuild or
+   rename an APK or ZIP. Its installed label
    remains the embedded Dev label; Stable is a release/offer label.
 3. For Tablet, run **Android Tablet · Sign Stable OTA** on protected `main`
    with `stable_version` and the reviewed `receipt_sha256`. The workflow
@@ -153,7 +144,6 @@ a reviewed JSON map of SHA to `none`, `patch`, `minor` or `major` for this produ
    Stage the signed file with **Release · Update OTA feed**: use the retained
    Dev label as `version` and the Stable label as `stable_version`. Start with
    validation only. Activate by manual dispatch from your signed `main` commit.
-   Assistant has no feed.
 4. Only when that product's Stable publication (and feed activation, if any)
    succeeds, record the preview's `next_dev_base` and the housekeeping commit's
    new `first_revision` in `dev-trains.json`. Keep `ordering_major` unchanged.
@@ -185,7 +175,7 @@ Release-Targets: android-generic, biscuit
 ```
 
 Tablet and Biscuit both show **Add Sendspin playback** under **Features**.
-Use comma-separated target IDs: `android-generic`, `android-assistant`, or
+Use comma-separated target IDs: `android-generic` or
 `biscuit`. The trailer filters the changelog only: it cannot add a note for an
 unaffected product, and it does not change build selection or versioning.
 Omit it when the changed files make the audience clear. Without it, ambiguous

@@ -1,5 +1,5 @@
 {
   "publishing_enabled": false,
-  "automatic_dev_targets": ["biscuit", "android-generic", "android-assistant"],
+  "automatic_dev_targets": ["biscuit", "android-generic"],
   "stable_ota_targets": ["biscuit", "android-generic"]
 }

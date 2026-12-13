@@ -10,8 +10,7 @@ from biscuit_dev import ANCHOR, CONVENTIONAL, identity
 from check import ROOT, changed_paths, select
 from product_versions import check_train_change, dev_tag_target, product_identity, trains
 
-ASSISTANT = "android-assistant"
-TARGETS = {"android-generic": "Android", "biscuit": "Biscuit", ASSISTANT: "Android Assistant"}
+TARGETS = {"android-generic": "Android", "biscuit": "Biscuit"}
 REPOSITORY = "farooqu/encore-satellite"
 CHANGELOG_GROUPS = ("Breaking changes", "Features", "Fixes", "Performance", "Other changes")
 
@@ -32,18 +31,7 @@ def affected(paths, registry):
         ):
             continue  # Selection policy and its tests do not change package bytes.
         if path == ".github/workflows/android-assistant.yml" or path.startswith("devices/android-assistant/"):
-            if not path.endswith(".md"):
-                result.add(ASSISTANT)
-            continue
-        # Assistant uses the Android Go host, AEC build, two shared Kotlin
-        # files, and voice resources, not the tablet UI or Android OTA client.
-        if path in {"release/android_dev.py", "LICENSE", "go.mod", "go.sum"} or (
-            not path.endswith(".md") and (path.startswith((
-                "core/", "backends/incubator/", "backends/internal/outbox/", "licenses/",
-                "platforms/android/voice-ui/", "platforms/android/src/main/cpp/",
-            )) or re.fullmatch(r"platforms/android/(?:[^/]+\.go|build-aec|src/.*/(?:AudioIo|VoiceReference)\.kt)", path))
-        ):
-            result.add(ASSISTANT)
+            continue  # Retired package paths still occur in release history.
         if path in {".github/workflows/android.yml", "release/android_dev.py", "release/android-feed.py"}:
             result.add("android-generic")
         elif (path.startswith(("platforms/linuxble/", "platforms/linuxsendspin/", "platforms/linuxupdate/"))
@@ -70,8 +58,7 @@ def published_baselines(history, releases):
         if not target or not release.get("prerelease", True):
             continue
         names = {asset["name"] for asset in release["assets"]}
-        expected = {"encore-satellite-assistant.apk", "SHA256SUMS"} if target == ASSISTANT else {"receipt.json", "receipt.jws"}
-        if not expected <= names:
+        if not {"receipt.json", "receipt.jws"} <= names:
             continue
         commit = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
         # Tags alone (including recovery tags), the current build, and later
@@ -119,31 +106,15 @@ def target_changes(target, history, base, registry):
     return changes
 
 
-def assistant_changelog(source, releases, registry):
-    history = git("rev-list", "--first-parent", source).splitlines()
-    baseline = published_baselines(history, releases).get(ASSISTANT)
-    return "\n".join(["## What's changed", "", *target_section(ASSISTANT, history, baseline, registry), ""])
-
-
 def target_section(target, history, baseline, registry):
+    baseline = baseline or ANCHOR
     notes = []
-    if target == ASSISTANT and baseline is None:
-        # Do not include shared commits from before this package existed.
-        added = git("log", "--first-parent", "--reverse", "--diff-filter=A", "--format=%H",
-                    history[0], "--", "devices/android-assistant/build-android").splitlines()
-        previous = history[history.index(added[0]) + 1:] if added else []
-        baseline = previous[0] if previous else None
-        notes += ["Initial Assistant release.", ""]
-    elif baseline is None:
-        baseline = ANCHOR
-    if baseline:
-        changes = target_changes(target, history, baseline, registry)
-        for group, entries in changes.items():
-            if entries:
-                notes += [f"### {group}", "", *entries, ""]
-        if not notes:
-            notes += ["No release highlights listed.", ""]
-        notes.append(f"[Full source comparison](https://github.com/{REPOSITORY}/compare/{baseline}...{history[0]})")
+    for group, entries in target_changes(target, history, baseline, registry).items():
+        if entries:
+            notes += [f"### {group}", "", *entries, ""]
+    if not notes:
+        notes += ["No release highlights listed.", ""]
+    notes.append(f"[Full source comparison](https://github.com/{REPOSITORY}/compare/{baseline}...{history[0]})")
     return notes
 
 
@@ -184,7 +155,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--assistant-notes", action="store_true", help="write notes for an Assistant sideload release")
     args = parser.parse_args()
     pages = json.loads(subprocess.check_output([
         "gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases?per_page=100",
@@ -193,9 +163,6 @@ def main():
     git("fetch", "--quiet", "--tags", "origin")
     registry = json.loads((ROOT / "release/targets.json").read_text())
     releases = (release for page in pages for release in page)
-    if args.assistant_notes:
-        args.output.write_text(assistant_changelog(args.source, releases, registry), encoding="utf-8")
-        return
     armed = json.loads((ROOT / "release/dev-automation.json").read_text())["automatic_dev_targets"]
     result = plan(args.source, releases, registry, armed)
     args.output.mkdir()

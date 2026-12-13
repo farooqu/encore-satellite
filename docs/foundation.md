@@ -74,7 +74,7 @@ two stages: Biscuit lights its dim tentative ring and Android shows a passive
 cue without a timer; the Android transcript waits for acceptance. On a loss,
 Encore clears the cue rather than copying Voice PE's 400 ms “Answered Elsewhere”
 flash, so non-answering devices do not draw attention again after the verdict.
-Verify on the dashboard or unlocked phone by delaying the verdict: a cue should
+Verify on the Android dashboard by delaying the verdict: a cue should
 appear before `listening`, promote only on acceptance, and clear without a panel
 on `wake_rejected` or `answered_elsewhere`.
 
