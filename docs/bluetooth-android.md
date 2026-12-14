@@ -61,10 +61,27 @@ Known address types and existing Linux behavior are unchanged.
   lives. Returning to a valid state resumes an existing subscription without
   changing saved intent. Explicit scan failures require Retry (or radio/grant
   recovery); do not restart in a throttling loop.
+- After two minutes without a valid advertisement, the watchdog stops the
+  registration before retrying. It waits 15 seconds before the first attempt and
+  60 seconds before the second. After two attempts without traffic, it leaves
+  the scan registered and reports `quiet`. This can mean a quiet room or a stalled
+  Android scanner. A valid advertisement re-arms recovery; reconnecting or
+  foregrounding alone does not refill the budget. Any existing scan gate also
+  cancels an in-progress backoff. A failed native stop never starts a new scan
+  over the old registration.
 - A generation token fences old native reports. Stop clears the native callback
   before IPC; if Android denies cleanup after revocation, the retired registration
   is retained for retry and no new scan can start over it. No radio toggle or
   permission enforcement bypass is used.
+
+Home Assistant discovers four read-only diagnostics when the device supports
+BLE scanning: **Bluetooth scanner state**, **Bluetooth last advertisement age**
+(seconds, unknown until the first valid advertisement), **Bluetooth valid
+advertisements**, and **Bluetooth automatic restarts**. Both counters cover the
+current Encore service lifetime, including pauses and reconnects. The restart
+count records attempts, not proof of recovery. The entities refresh on
+subscription and every 10 seconds. A rising advertisement count means Android
+is receiving accepted packets; it does not prove Home Assistant received them.
 
 The scanner forwards `ScanRecord` bytes, MAC in printed order and RSSI without
 reconstructing AD structures. Extended/oversized reports and unsupported address

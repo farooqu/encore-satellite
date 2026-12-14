@@ -2,10 +2,14 @@ package mobile
 
 import (
 	"errors"
+	"time"
 
 	"github.com/farooqu/encore-satellite/backends/bluetooth"
 	"github.com/farooqu/encore-satellite/core/ble"
 	androidhost "github.com/farooqu/encore-satellite/platforms/android"
+	esphome "github.com/ygelfand/go-esphome-device"
+	"github.com/ygelfand/go-esphome-device/api"
+	"google.golang.org/protobuf/proto"
 )
 
 // Bluetooth is the gomobile-compatible native scanner boundary.
@@ -102,4 +106,47 @@ func (r *Runtime) BluetoothScanFailed(generation int64) {
 	if r.radio != nil {
 		r.radio.Failed(generation)
 	}
+}
+
+const bluetoothScannerStateID = "bluetooth_scanner_state"
+
+var bluetoothMetrics = [...]struct{ id, name, unit string }{
+	{"bluetooth_last_advertisement_age", "Bluetooth last advertisement age", "s"},
+	{"bluetooth_valid_advertisements", "Bluetooth valid advertisements", ""},
+	{"bluetooth_automatic_restarts", "Bluetooth automatic restarts", ""},
+}
+
+func bluetoothEntityKey(id string) uint32 { return (&esphome.Base{ObjectID: id}).Key() }
+
+func listBluetoothDiagnostics(send func(proto.Message) error) error {
+	if err := send(&api.ListEntitiesTextSensorResponse{Key: bluetoothEntityKey(bluetoothScannerStateID), ObjectId: bluetoothScannerStateID,
+		Name: "Bluetooth scanner state", EntityCategory: esphome.CategoryDiagnostic}); err != nil {
+		return err
+	}
+	for _, metric := range bluetoothMetrics {
+		if err := send(&api.ListEntitiesSensorResponse{Key: bluetoothEntityKey(metric.id), ObjectId: metric.id,
+			Name: metric.name, UnitOfMeasurement: metric.unit, EntityCategory: esphome.CategoryDiagnostic}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) bluetoothDiagnosticStates() []proto.Message {
+	d := r.radio.Diagnostics()
+	if gate := r.proxy.ScanGate(); gate != "" {
+		d.State = gate
+	} else if d.State == "" || d.State == "idle" {
+		d.State = "starting"
+	}
+	states := []proto.Message{&api.TextSensorStateResponse{Key: bluetoothEntityKey(bluetoothScannerStateID), State: d.State}}
+	var age float32
+	if !d.Last.IsZero() {
+		age = float32(time.Since(d.Last) / time.Second)
+	}
+	values := [...]float32{age, float32(d.Valid), float32(d.Restarts)}
+	for i, metric := range bluetoothMetrics {
+		states = append(states, &api.SensorStateResponse{Key: bluetoothEntityKey(metric.id), State: values[i], MissingState: i == 0 && d.Last.IsZero()})
+	}
+	return states
 }

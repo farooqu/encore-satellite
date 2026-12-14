@@ -9,13 +9,13 @@ import json
 import sys
 
 import aiohttp
-from aioesphomeapi import APIClient, InvalidEncryptionKeyAPIError
+from aioesphomeapi import APIClient, EntityCategory, InvalidEncryptionKeyAPIError
 from bleak_esphome.connect import connect_scanner
 from habluetooth import BluetoothManager, set_manager
 
 
-async def until(predicate):
-    async with asyncio.timeout(5):
+async def until(predicate, timeout=5):
+    async with asyncio.timeout(timeout):
         while not predicate():
             await asyncio.sleep(0.01)
 
@@ -42,6 +42,13 @@ async def scenario(binary, sdk, hardware=True):
         entities, _ = await client.list_entities_services()
         proxy, = [e for e in entities if e.object_id == "bluetooth_proxy"]
         entity_ids = {e.object_id for e in entities}
+        diagnostic_ids = {
+            "bluetooth_scanner_state", "bluetooth_last_advertisement_age",
+            "bluetooth_valid_advertisements", "bluetooth_automatic_restarts",
+        }
+        diagnostics = {e.object_id: e for e in entities if e.object_id in diagnostic_ids}
+        assert diagnostics.keys() == (diagnostic_ids if hardware else set()), diagnostics
+        assert all(e.entity_category == EntityCategory.DIAGNOSTIC for e in diagnostics.values())
         assert {"reload_dashboard", "update_channel"} <= entity_ids, entities
         assert "dashboard_url" not in entity_ids, entities
         assert "apk_update" not in entity_ids, entities  # The fixture has no updater.
@@ -49,6 +56,14 @@ async def scenario(binary, sdk, hardware=True):
         client.subscribe_states(lambda state: states.update({state.key: state}))
         await until(lambda: proxy.key in states)
         assert not states[proxy.key].state
+        if hardware:
+            state_key = diagnostics["bluetooth_scanner_state"].key
+            age_key = diagnostics["bluetooth_last_advertisement_age"].key
+            valid_key = diagnostics["bluetooth_valid_advertisements"].key
+            restart_key = diagnostics["bluetooth_automatic_restarts"].key
+            assert states[state_key].state == "disabled"
+            assert states[age_key].missing_state
+            assert states[valid_key].state == states[restart_key].state == 0
         slots = []
         client.subscribe_bluetooth_connections_free(lambda *args: slots.append(args))
         await until(lambda: slots)
@@ -91,6 +106,13 @@ async def scenario(binary, sdk, hardware=True):
             assert device.details["address_type"] == (1 if sdk >= 35 else 255), device.details
             assert adv.local_name == "A7L" and adv.rssi == -73
             assert adv.manufacturer_data == {0x1234: b"\x82\xe3"}, adv
+            if sdk == 29:
+                # On an existing subscription, periodic diagnostics distinguish
+                # local reception from advertisement delivery to this client.
+                await until(lambda: states[valid_key].state == 1, timeout=15)
+                assert states[state_key].state == "receiving_advertisements"
+                assert not states[age_key].missing_state and states[age_key].state >= 0
+                assert states[restart_key].state == 0
             # Local UI and encrypted switch use one state/persistence owner.
             await get("/enable?value=false")
             await until(lambda: not states[proxy.key].state)

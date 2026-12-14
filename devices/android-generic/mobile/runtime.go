@@ -254,6 +254,22 @@ func (r *Runtime) startPaired(ctx context.Context, key esphome.PSK) error {
 	r.control = control
 	r.serveListener(ctx, l, control.Serve)
 	r.done.Go(func() { r.announcements.Run(ctx) })
+	if r.radio != nil {
+		r.done.Go(func() {
+			tick := time.NewTicker(10 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					for _, state := range r.bluetoothDiagnosticStates() {
+						_ = control.Broadcast(state)
+					}
+				}
+			}
+		})
+	}
 	r.done.Go(func() {
 		for {
 			select {
@@ -569,6 +585,11 @@ func (r *Runtime) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 		if err := r.sensors().List(c.Send); err != nil {
 			return err
 		}
+		if r.radio != nil {
+			if err := listBluetoothDiagnostics(c.Send); err != nil {
+				return err
+			}
+		}
 		if err := r.writable(c).List(c.Send); err != nil {
 			return err
 		}
@@ -586,6 +607,13 @@ func (r *Runtime) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 		if state := r.sensors().IlluminanceState(); state != nil {
 			if err := c.Send(state); err != nil {
 				return err
+			}
+		}
+		if r.radio != nil {
+			for _, state := range r.bluetoothDiagnosticStates() {
+				if err := c.Send(state); err != nil {
+					return err
+				}
 			}
 		}
 		r.microphone.Subscribe(c)

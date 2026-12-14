@@ -97,6 +97,22 @@ func (b *Proxy) SetPaused(paused bool) {
 
 func (b *Proxy) Dropped() uint64 { return b.dropped.Load() }
 
+// ScanGate reports why the proxy cannot lease the scanner, or empty if it can.
+func (b *Proxy) ScanGate() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case !b.enabled:
+		return "disabled"
+	case b.paused:
+		return "paused"
+	case b.conn == nil:
+		return "waiting_for_controller"
+	default:
+		return ""
+	}
+}
+
 // Features describes implemented platform capability, not whether the optional
 // proxy is currently enabled. Keeping it stable lets HA discover the one switch
 // while OFF, without reconnect races or a second active-connection toggle.
