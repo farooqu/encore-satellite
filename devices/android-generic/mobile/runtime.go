@@ -33,7 +33,7 @@ import (
 
 // Audio is the native in-process JNI boundary. No dashboard JS bridge exists.
 type Audio interface {
-	SupportsVoice48k() bool
+	SupportsVoiceRate(rate int32) bool
 	WriteVoice(pcm []byte, rate int32, epoch int64) bool
 	DrainVoice(epoch int64) bool
 	FlushVoice(epoch int64)
@@ -536,7 +536,7 @@ func (r *Runtime) sensors() sensors.Sources {
 func (r *Runtime) writable(c *esphome.Conn) controls.Bindings {
 	bindings := controls.Bindings{
 		controls.AndroidChannel.Bind(r.setUpdateChannel),
-		controls.Announcements.Bind(r.announcements.Command),
+		r.announcements.Binding(),
 	}
 	r.mu.Lock()
 	dashboard := r.dashboard

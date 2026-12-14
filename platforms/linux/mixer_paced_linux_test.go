@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -219,18 +220,19 @@ func TestMixerPacedWAVPrerollBeforeSecondCallback(t *testing.T) {
 	p.waitBuffered(t, testMixAhead)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	// Two PCM16/16 kHz WAV callbacks. Keep the second callback behind a
+	// Two PCM16/24 kHz WAV callbacks. Keep the second callback behind a
 	// channel until the mixer has actually committed the first refill.
-	wav := []byte("RIFF$\x05\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x05\x00\x00")
-	wav = append(wav, make([]byte, 1280)...)
+	wav := []byte("RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0\x5d\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00data\x80\x07\x00\x00")
+	binary.LittleEndian.PutUint32(wav[4:], 36+1920)
+	wav = append(wav, make([]byte, 1920)...)
 	for i := 44; i < len(wav); i += 2 {
 		binary.LittleEndian.PutUint16(wav[i:], 12000)
 	}
 	first, resume, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		calls := 0
-		done <- audio.ReadWAV(bytes.NewReader(wav), func(samples []int16) error {
-			if err := m.Write(ctx, samples); err != nil {
+		done <- audio.ReadWAV(bytes.NewReader(wav), func(rate int, samples []int16) error {
+			if err := m.WriteAtRate(ctx, rate, samples); err != nil {
 				return err
 			}
 			calls++
@@ -266,6 +268,73 @@ func TestMixerPacedWAVPrerollBeforeSecondCallback(t *testing.T) {
 	// missing 128 frames padded on this refill if no callback arrives.
 	checkStereoRefill(t, p, 1024, 0, 896, 6000)
 	checkStereoRefill(t, p, 0, 896, 1024, 0)
+}
+
+func TestMixer24kVoicePitchAndDrainFollow48kDMA(t *testing.T) {
+	p := newPacedTestPCM()
+	m := linux.NewMixer(p, testMixAhead)
+	defer m.Close()
+	m.SetVolume(1)
+	p.waitBuffered(t, testMixAhead)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	// A 1 kHz tone should repeat every 48 DAC frames, even when input writes
+	// split the waveform at odd offsets and cross the 20 ms conversion bound.
+	samples := make([]int16, 501)
+	for i := range samples {
+		samples[i] = int16(10000 * math.Sin(2*math.Pi*float64(i)/24))
+	}
+	for _, part := range [][]int16{samples[:1], samples[1:8], samples[8:]} {
+		if err := m.WriteAtRate(ctx, 24000, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wakes := p.wakeCalls.Load()
+	drained := make(chan error, 1)
+	go func() { drained <- m.Drain(ctx) }()
+	// The sub-preroll clip cannot refill until Drain makes its tail ready.
+	for p.wakeCalls.Load() == wakes {
+		select {
+		case <-ctx.Done():
+			t.Fatal("Drain did not release the short clip")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	for range 2 {
+		p.advance(960) // Consume the initial idle lead and refill with voice.
+		p.waitBuffered(t, testMixAhead)
+	}
+	// 501 input frames at 24 kHz occupy 1002 DAC frames, plus 62 FIR
+	// tail frames. Observe DMA one frame before it finishes.
+	p.advance(1063)
+	p.waitBuffered(t, testMixAhead)
+	select {
+	case err := <-drained:
+		t.Fatalf("drain finished before the last frame played: %v", err)
+	default:
+	}
+	p.advance(1)
+	p.WakePlayback() // A one-frame advance is below the readiness threshold.
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("drain did not finish after 1064 voice frames")
+	}
+	heard := p.heardPCM()[2*testMixAhead:]
+	var peak float64
+	for i := 64; i < 950; i++ { // Ignore the filter's start and end transients.
+		v := float64(heard[2*i])
+		peak = max(peak, math.Abs(v))
+		if heard[2*i] != heard[2*i+1] || math.Abs(v-float64(heard[2*(i+48)])) > 2 || math.Abs(v+float64(heard[2*(i+24)])) > 2 {
+			t.Fatalf("wrong pitch or discontinuity near DAC frame %d", i)
+		}
+	}
+	if peak < 9900 || peak > 10100 {
+		t.Fatalf("wrong tone amplitude: %v", peak)
+	}
 }
 
 // Inspect the newly accepted tail without advancing the fake DMA clock twice.

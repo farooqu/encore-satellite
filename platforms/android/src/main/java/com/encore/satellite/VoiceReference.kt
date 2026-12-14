@@ -6,9 +6,11 @@ internal const val VOICE_FRAME_NS = 62_500L
 internal const val AEC_BLOCK_BYTES = 320
 
 internal class VoiceReference {
-    private class Track(val stride: Int) {
-        val pcm = ShortArray(16_000 * stride)
-        val blockFrames = 160 * stride
+    // At 24 kHz a native frame covers two ticks and an AEC frame covers
+    // three. At integer ratios one tick is one native frame, as before.
+    private class Track(val stride: Int, val frameWidth: Int = 1) {
+        val pcm = ShortArray(16_000 * stride / frameWidth)
+        val blockFrames = 160 * stride / frameWidth
         var written = 0L
         var head = 0L
         var floor = 0L
@@ -21,20 +23,21 @@ internal class VoiceReference {
         fun copyAt(start: Long, block: ByteArray, advancing: Boolean): Boolean {
             if (clockLost) return false
             val time = anchorTime ?: return written == floor || (!advancing && head == 0L)
-            val first = anchorFrame + Math.floorDiv((start - time) * stride, VOICE_FRAME_NS)
+            val first = anchorFrame * frameWidth + Math.floorDiv((start - time) * stride, VOICE_FRAME_NS)
             val earliest = maxOf(floor, written - pcm.size)
             // Allow one block of observation jitter, but don't extrapolate a
             // stalled track through an arbitrarily long queued span.
-            if (advancing && head < written && first >= head + blockFrames) return false
+            if (advancing && head < written && first >= (head + blockFrames) * frameWidth) return false
             for (i in 0 until block.size / 2) {
                 val frame = first + i * stride
-                val from = maxOf(frame, earliest)
-                val end = minOf(frame + stride, head)
+                val from = maxOf(frame, earliest * frameWidth)
+                val end = minOf(frame + stride, head * frameWidth)
                 if (from < end) {
-                    // Box-filter the 48 kHz reference into the 16 kHz AEC3 clock.
+                    // Box-filter into the 16 kHz AEC3 clock, weighting the
+                    // overlap when the window splits a native frame.
                     // Do not include any tail the AudioTrack still has queued.
                     var sum = 0
-                    for (f in from until end) sum += pcm[(f % pcm.size).toInt()]
+                    for (tick in from until end) sum += pcm[(tick / frameWidth % pcm.size).toInt()]
                     val sample = sum / stride
                     block[i * 2] = sample.toByte()
                     block[i * 2 + 1] = (sample shr 8).toByte()
@@ -42,7 +45,7 @@ internal class VoiceReference {
             }
             // Crossing the start of a segment is zero-padded. Crossing PCM
             // that belonged to this segment but aged out is not recoverable.
-            return earliest == floor || first + block.size / 2 * stride <= floor || first >= earliest
+            return earliest == floor || first + block.size / 2 * stride <= floor * frameWidth || first >= earliest * frameWidth
         }
     }
 
@@ -55,8 +58,9 @@ internal class VoiceReference {
         private set
 
     fun startTrack(rate: Int) {
-        val stride = rate / 16_000
-        if (stride != track.stride) track = Track(stride)
+        val stride = if (rate == 24_000) 3 else rate / 16_000
+        val frameWidth = if (rate == 24_000) 2 else 1
+        if (stride != track.stride || frameWidth != track.frameWidth) track = Track(stride, frameWidth)
     }
 
     fun accepted(pcm: ByteArray, offset: Int, count: Int, channels: Int = 1, sampleBytes: Int = 2) {
@@ -94,7 +98,7 @@ internal class VoiceReference {
         val nextFrame = hardware?.first ?: t.head
         val nextTime = hardware?.second ?: now
         val clockJump = t.anchorTime?.let {
-            val elapsed = (nextFrame - t.anchorFrame) * VOICE_FRAME_NS / t.stride
+            val elapsed = (nextFrame - t.anchorFrame) * VOICE_FRAME_NS * t.frameWidth / t.stride
             t.head > lastHead && kotlin.math.abs(nextTime - it - elapsed) > 35_000_000L
         } ?: false
         // An underrun after the whole queue played must not erase its echo tail.
@@ -129,7 +133,7 @@ internal class VoiceReference {
             retired = track
             retiredUntil = now + 250_000_000L
         }
-        track = Track(track.stride)
+        track = Track(track.stride, track.frameWidth)
     }
 
     private fun invalidate(now: Long) {

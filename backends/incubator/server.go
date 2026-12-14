@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -203,16 +204,21 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	}
 	monitorAEC := s.CallAEC && s.MonitorAEC
 	monitor := s.Monitor || monitorAEC
-	playback48k := s.Engine.Supports48k()
+	rates := []int{audio.SampleRate}
+	for _, rate := range []int{24000, 48000} {
+		if s.Engine.SupportsOutputRate(rate) {
+			rates = append(rates, rate)
+		}
+	}
 	hello := map[string]any{
 		"protocol": 2, "name": s.Name, "mac": s.MAC, "model": "encore-core", "firmware": s.Version,
 		"sample_rate": audio.SampleRate, "channels": 1, "bits_per_sample": 16,
 		"preroll_ms": audio.PreRollSamples * 1000 / audio.SampleRate,
 		"listen":     true, "aec": s.CallAEC, "monitor": monitor, "monitor_aec": monitorAEC, "intercom": monitorAEC,
 	}
-	if playback48k {
+	if len(rates) > 1 {
 		hello["protocol"] = 3
-		hello["output_sample_rates"] = []int{audio.SampleRate, 48000}
+		hello["output_sample_rates"] = rates
 	}
 	if s.EarlyTranscript {
 		hello["early_transcript"] = true
@@ -476,12 +482,12 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 				}
 			}
 		case 0x15:
-			if playback48k && !outputRateLocked {
+			if len(rates) > 1 && !outputRateLocked {
 				outputRateLocked = true // CONFIG is sent at most once per connection.
 				var config struct {
 					Rate int `json:"output_sample_rate"`
 				}
-				if json.Unmarshal(data, &config) == nil && (config.Rate == audio.SampleRate || config.Rate == 48000) {
+				if json.Unmarshal(data, &config) == nil && slices.Contains(rates, config.Rate) {
 					outputRate = config.Rate
 				} else {
 					log.Print("incubator: refused invalid or unadvertised output sample rate")

@@ -78,6 +78,27 @@ class VoiceReferenceTest {
         assertArrayEquals(pcm.copyOfRange(960, 1280), block)
     }
 
+    @Test fun twentyFourKhzUsesTheNativeClockAndWeightsSplitFrames() {
+        reference.startTrack(24000)
+        val lead = ByteArray(2880 * 2) // 120 ms at 24 kHz, not 16 or 48 kHz.
+        reference.accepted(lead, 0, lead.size)
+        reference.observe(3, at(-1918), 7, 0, 3L to at(-1918))
+        val reply = pcm(900, -300, 600, -2100, 600, 12000)
+        reference.accepted(reply, 0, 2) // Split the first AEC window across writes.
+        reference.accepted(reply, 2, 10)
+        reference.observe(2885, at(4), 7, 0, 2886L to at(4))
+        assertEquals(0L, reference.generation)
+        assertTrue(reference.render(at(0), block))
+        assertArrayEquals(pcm(500, 300, -1200, 200, 0), block.copyOf(10))
+        reference.flush(at(5))
+
+        reference.startTrack(48000)
+        reference.accepted(pcm(300, 600, -300), 0, 6)
+        reference.observe(3, at(7), 7, 0, 3L to at(7))
+        assertTrue(reference.render(at(0), block))
+        assertArrayEquals(pcm(500, 300, -1200, 200, 0, 0, 200, 0), block.copyOf(16))
+    }
+
     @Test fun aRegressedHeadCannotBorrowTheOldTrackClock() {
         val pcm = pcm(*(IntArray(320) { 100 + it }))
         reference.accepted(pcm, 0, pcm.size)

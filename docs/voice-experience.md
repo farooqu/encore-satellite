@@ -33,21 +33,32 @@ The microphone still records at 16 kHz. No setting is required. We test the
 older protocol with Incubator 0.3.2 (`38b573b`) in the
 [native lab](../lab/incubator/README.md).
 
-**Upstream reviewed on 2026-12-02:** [Voice PE firmware `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/tree/ecfad0eea7d46bb56a7b649148a8bf777313be49)
-and [Incubator app `ce1b6ea`](https://github.com/OHF-Voice/voice-incubator/tree/ce1b6ead99c2a7371a55eb5e17d78081304da517).
-
 - [Protocol 3](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/PROTOCOL.md#config), first shipped in [app 0.3.5](https://github.com/OHF-Voice/voice-incubator/releases/tag/v0.3.5),
-  lets Encore offer playback rates in `HELLO.output_sample_rates`. The app
-  [sends `CONFIG` (`0x15`) only if Encore offers 48 kHz](https://github.com/OHF-Voice/voice-incubator/blob/ce1b6ead99c2a7371a55eb5e17d78081304da517/voice_incubator/server.py#L2086-L2095).
-  Each connection starts at 16 kHz. Encore considers the first `CONFIG` before
-  playback so a later message can't change how it plays audio already in the
-  queue. The Dot plays 48 kHz audio without resampling and still resamples
-  16 kHz audio from older apps and local announcements. Tests cover rate
-  selection, bad or late `CONFIG`, reconnects, intercom, and mixer output.
-- Android checks whether it can open a 48 kHz voice track without playing or
-  recording audio. Like [Voice PE](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L531-L543),
-  it keeps `protocol=2` in device discovery. TCP `HELLO` advertises protocol 3
-  and both playback rates only if the check succeeds.
+  lets a satellite offer playback rates in `HELLO.output_sample_rates`. Voice PE
+  firmware [`ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/components/voice_incubator/voice_incubator.cpp#L880-L906)
+  accepts 16 kHz and its configured 48 kHz speaker rate. Encore can also accept
+  24 kHz so a server can send Kokoro's native rate. Biscuit upsamples 16 and
+  24 kHz to the 48 kHz mixer clock and passes 48 kHz through. Android offers
+  24 and 48 kHz independently after checking that it can open each exact-rate
+  voice track without playing or recording. TCP `HELLO` stays protocol 2 when
+  neither optional rate works; device discovery still reports protocol 2.
+- Every native connection starts at 16 kHz. Only its first `CONFIG` before
+  playback can select an advertised rate. The upstream app at
+  [`4499cde`](https://github.com/OHF-Voice/voice-incubator/blob/4499cde3750faca952aa578f93b375caffb40221/voice_incubator/server.py#L2349-L2353)
+  selects 48 kHz when offered and otherwise keeps 16 kHz. To use native 24 kHz,
+  the app needs a separate change to choose 24 kHz where advertised, send
+  `CONFIG` before audio, and encode **all** `AUDIO_OUT` streams for that
+  connection at 24 kHz, including cues, alerts, and intercom. Without that
+  change, native replies keep their existing behavior.
+- ESPHome WAV announcements need no Home Assistant Core change. HA
+  [chooses the first supported format per purpose](https://github.com/home-assistant/core/blob/1395798e2338bd46ee522539f7281b336c44e3b8/homeassistant/components/esphome/media_player.py#L198-L252),
+  so Encore keeps 16 kHz first as the default and advertises a single 24 kHz
+  announcement format if the host supports it. Otherwise HA requests 16 kHz.
+  The WAV header controls playback, so direct 16, 24, or 48 kHz mono PCM16 URLs
+  also work when the host supports that rate. The encrypted ESPHome and native
+  TCP regressions check negotiation and PCM delivery, and the clocked mixer
+  test checks 24 kHz pitch and drain timing. These are software checks, not
+  physical speaker or Android route measurements.
 - The later [Voice PE wake-word optimization](https://github.com/OHF-Voice/firmware-voice-incubator/commit/ecfad0eea7d46bb56a7b649148a8bf777313be49)
   uses ESP32-S3 instructions. Encore uses a portable Go loop with independent
   accumulators. `TestPooledFirmwareReference` checks that the outputs match.

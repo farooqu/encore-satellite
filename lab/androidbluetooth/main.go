@@ -21,7 +21,7 @@ import (
 
 type audio struct{}
 
-func (audio) SupportsVoice48k() bool               { return false }
+func (audio) SupportsVoiceRate(int32) bool         { return false }
 func (audio) WriteVoice([]byte, int32, int64) bool { return true }
 func (audio) DrainVoice(int64) bool                { return true }
 func (audio) FlushVoice(int64)                     {}

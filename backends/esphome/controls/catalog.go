@@ -63,12 +63,15 @@ var (
 	WirelessADB     = Entity[*api.SwitchCommandRequest]{&api.ListEntitiesSwitchResponse{ObjectId: "wireless_adb", Key: key("wireless_adb"), Name: "Wireless ADB", Icon: "mdi:wifi", EntityCategory: esphome.CategoryConfig}}
 	RingBrightness  = Entity[*api.NumberCommandRequest]{&api.ListEntitiesNumberResponse{ObjectId: "ring_brightness", Key: key("ring_brightness"), Name: "Ring brightness", Icon: "mdi:brightness-6", EntityCategory: esphome.CategoryConfig, MinValue: 1, MaxValue: 100, Step: 1, UnitOfMeasurement: "%"}}
 	RingMotion      = Entity[*api.SwitchCommandRequest]{&api.ListEntitiesSwitchResponse{ObjectId: "ring_reduced_motion", Key: key("ring_reduced_motion"), Name: "Ring reduced motion", Icon: "mdi:animation-outline", EntityCategory: esphome.CategoryConfig}}
-	Announcements   = Entity[*api.MediaPlayerCommandRequest]{&api.ListEntitiesMediaPlayerResponse{
+)
+
+func Announcements(rate uint32) Entity[*api.MediaPlayerCommandRequest] {
+	return Entity[*api.MediaPlayerCommandRequest]{&api.ListEntitiesMediaPlayerResponse{
 		ObjectId: "announcements", Key: key("announcements"), Name: "Announcements", Icon: "mdi:speaker-message",
 		FeatureFlags: uint32(esphome.MediaPlayerFeaturePlayMedia | esphome.MediaPlayerFeatureAnnounce | esphome.MediaPlayerFeatureStop),
 		SupportedFormats: []*api.MediaPlayerSupportedFormat{
 			{Format: "wav", SampleRate: audio.SampleRate, NumChannels: 1, SampleBytes: 2},
-			{Format: "wav", SampleRate: audio.SampleRate, NumChannels: 1, SampleBytes: 2, Purpose: api.MediaPlayerFormatPurpose_MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT},
+			{Format: "wav", SampleRate: rate, NumChannels: 1, SampleBytes: 2, Purpose: api.MediaPlayerFormatPurpose_MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT},
 		},
 	}}
-)
+}

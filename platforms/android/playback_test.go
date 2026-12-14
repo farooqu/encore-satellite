@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"testing"
-
-	"github.com/farooqu/encore-satellite/core/audio"
+	"fmt"
 	"github.com/farooqu/encore-satellite/platforms/android"
+	"testing"
 )
 
 // admissionContext preserves the cancellation result already sampled by Err
@@ -34,7 +33,7 @@ type fencedSpeaker struct {
 	pcm         []byte
 	rate        int32
 	drains      int
-	wideband    bool
+	supported   int32
 }
 
 func (s *fencedSpeaker) admit(epoch int64) bool {
@@ -45,7 +44,7 @@ func (s *fencedSpeaker) admit(epoch int64) bool {
 	return epoch == s.epoch
 }
 
-func (s *fencedSpeaker) SupportsVoice48k() bool { return s.wideband }
+func (s *fencedSpeaker) SupportsVoiceRate(rate int32) bool { return rate == s.supported }
 
 func (s *fencedSpeaker) WriteVoice(pcm []byte, rate int32, epoch int64) bool {
 	if !s.admit(epoch) {
@@ -67,18 +66,19 @@ func (s *fencedSpeaker) DrainVoice(epoch int64) bool {
 func (s *fencedSpeaker) FlushVoice(epoch int64) { s.epoch = epoch }
 
 func TestPlaybackCancelAndFlushAdmission(t *testing.T) {
-	for _, operation := range []string{"write", "write48k", "drain"} {
+	for _, rate := range []int{16000, 24000, 48000, 0} { // Zero tests Drain rather than Write.
 		for _, stopAt := range []string{"before call", "cancellation admission", "native admission"} {
-			t.Run(operation+"/"+stopAt, func(t *testing.T) {
-				s := &fencedSpeaker{wideband: operation == "write48k"}
+			t.Run(fmt.Sprintf("%d/%s", rate, stopAt), func(t *testing.T) {
+				writeRate := max(16000, rate)
+				s := &fencedSpeaker{supported: int32(writeRate)}
 				p := android.NewPlayback(s)
-				wide, ok := p.(audio.Playback48k)
-				if ok != s.wideband {
-					t.Fatalf("wideband playback: got %t, want %t", ok, s.wideband)
+				for _, hz := range []int{16000, 24000, 44100, 48000} {
+					if p.SupportsRate(hz) != (hz == 16000 || hz == writeRate) {
+						t.Fatalf("incorrect capability for %d Hz", hz)
+					}
 				}
-				write, rate := p.Write, int32(16000)
-				if ok {
-					write, rate = wide.Write48k, 48000
+				if err := p.WriteAtRate(t.Context(), 44100, []int16{1}); err == nil || len(s.pcm) != 0 {
+					t.Fatal("unsupported PCM reached the speaker")
 				}
 				parent, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -98,10 +98,10 @@ func TestPlaybackCancelAndFlushAdmission(t *testing.T) {
 					s.beforeFence = stop
 				}
 				var err error
-				if operation == "drain" {
+				if rate == 0 {
 					err = p.Drain(ctx)
 				} else {
-					err = write(ctx, []int16{17, -83})
+					err = p.WriteAtRate(ctx, writeRate, []int16{17, -83})
 				}
 				if err == nil {
 					t.Fatal("cancelled operation succeeded")
@@ -115,13 +115,13 @@ func TestPlaybackCancelAndFlushAdmission(t *testing.T) {
 
 				// A fresh operation must use the new epoch, not remain
 				// permanently fenced out after the stop.
-				if err := write(context.Background(), []int16{1234, -2345}); err != nil {
+				if err := p.WriteAtRate(context.Background(), writeRate, []int16{1234, -2345}); err != nil {
 					t.Fatalf("fresh write: %v", err)
 				}
 				if err := p.Drain(context.Background()); err != nil {
 					t.Fatalf("fresh drain: %v", err)
 				}
-				if !bytes.Equal(s.pcm, []byte{0xd2, 0x04, 0xd7, 0xf6}) || s.rate != rate || s.drains != 1 {
+				if !bytes.Equal(s.pcm, []byte{0xd2, 0x04, 0xd7, 0xf6}) || s.rate != int32(writeRate) || s.drains != 1 {
 					t.Fatalf("fresh playback: pcm=%v rate=%d drains=%d", s.pcm, s.rate, s.drains)
 				}
 			})

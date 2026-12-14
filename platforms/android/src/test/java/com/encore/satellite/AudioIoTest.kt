@@ -44,7 +44,7 @@ class AudioIoTest {
         ShadowAudioTrack.addAudioDataListener(listener)
         PositionedAudioTrack.head = 0
         try {
-            assertTrue(audio.supportsVoice48k())
+            assertTrue(audio.supportsVoiceRate(48000))
             assertNull(audio.playbackLevel())
             val reply = block(8000) + block(0) + block(-2000)
             assertTrue(audio.writeVoice(reply, 48000, 0))
@@ -61,6 +61,19 @@ class AudioIoTest {
             assertNull("Exhausted playback retained an amplitude", audio.playbackLevel())
 
             assertTrue(audio.drainVoice(0))
+            assertTrue(audio.supportsVoiceRate(24000))
+            val announcement = block(6300, 480) + block(-1900, 480)
+            PositionedAudioTrack.head = 0
+            assertTrue(audio.writeVoice(announcement, 24000, 0))
+            assertEquals(24000, writes.last().first)
+            assertArrayEquals(announcement, writes.last().second)
+            PositionedAudioTrack.head = 479
+            assertEquals(.63f, audio.playbackLevel()!!, .001f)
+            PositionedAudioTrack.head = 480 // Exactly 20 ms at 24 kHz.
+            assertEquals(.19f, audio.playbackLevel()!!, .001f)
+            PositionedAudioTrack.head = 960
+            assertTrue(audio.drainVoice(0))
+
             assertTrue(audio.writeVoice(block(1000, 320), 16000, 0)) // Local announcements can follow a drained reply.
             assertEquals(16000, writes.last().first)
             PositionedAudioTrack.head = 0 // The replacement track starts at frame zero.

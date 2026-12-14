@@ -32,6 +32,7 @@ func (f requestFence) Error() string { return string(f) }
 // the engine's existing voice lane. It is independent of Sendspin music.
 type Player struct {
 	engine   *session.Engine
+	entity   controls.Entity[*api.MediaPlayerCommandRequest]
 	client   *http.Client
 	requests chan mediaRequest
 	changed  chan struct{}
@@ -43,8 +44,16 @@ type Player struct {
 }
 
 func New(engine *session.Engine) *Player {
-	return &Player{engine: engine, client: &http.Client{Timeout: 3 * time.Minute}, requests: make(chan mediaRequest, 1), changed: make(chan struct{}, 1)}
+	var rate uint32 = audio.SampleRate
+	// HA uses only the first format per purpose. Keep its default at 16 kHz
+	// and request 24 kHz for announcements only when this output supports it.
+	if engine.SupportsOutputRate(24000) {
+		rate = 24000
+	}
+	return &Player{engine: engine, entity: controls.Announcements(rate), client: &http.Client{Timeout: 3 * time.Minute}, requests: make(chan mediaRequest, 1), changed: make(chan struct{}, 1)}
 }
+
+func (m *Player) Binding() controls.Binding { return m.entity.Bind(m.Command) }
 
 func (m *Player) State(volume float32) *api.MediaPlayerStateResponse {
 	m.mu.Lock()
@@ -55,7 +64,7 @@ func (m *Player) State(volume float32) *api.MediaPlayerStateResponse {
 	}
 	// HA does not map the protocol's ANNOUNCING state. Incubator receives its
 	// own announcing/announced events from the engine, not a synthetic HA state.
-	return &api.MediaPlayerStateResponse{Key: controls.Announcements.Key(), State: state, Volume: volume}
+	return &api.MediaPlayerStateResponse{Key: m.entity.Key(), State: state, Volume: volume}
 }
 
 func (m *Player) Changes() <-chan struct{} { return m.changed }
@@ -140,7 +149,7 @@ func (m *Player) Run(ctx context.Context) {
 			m.cancel = cancel
 			m.mu.Unlock()
 			inputFailure := "http_failed"
-			result, _ := m.engine.Announce(child, func(output context.Context, write func([]int16) error) error {
+			result, _ := m.engine.AnnounceAtRate(child, func(output context.Context, write func(int, []int16) error) error {
 				req, err := http.NewRequestWithContext(output, http.MethodGet, request.url, nil)
 				if err != nil {
 					return err
@@ -155,8 +164,8 @@ func (m *Player) Run(ctx context.Context) {
 					return errors.New("esphome: announcement HTTP status not OK")
 				}
 				inputFailure = "wav_failed"
-				err = audio.ReadWAV(response.Body, func(samples []int16) error {
-					if err := write(samples); err != nil {
+				err = audio.ReadWAV(response.Body, func(rate int, samples []int16) error {
+					if err := write(rate, samples); err != nil {
 						return err
 					}
 					m.mu.Lock()

@@ -354,7 +354,7 @@ func TestMixerPlays48kVoiceWithoutInterpolation(t *testing.T) {
 	defer cancel()
 	// A short, asymmetric clip below the prebuffer threshold. Drain must let
 	// it play as-is, not interpolate or wait for another block.
-	if err := m.Write48k(ctx, []int16{12000, -4000, -12000, 7000}); err != nil {
+	if err := m.WriteAtRate(ctx, 48000, []int16{12000, -4000, -12000, 7000}); err != nil {
 		t.Fatal(err)
 	}
 	if err := drainVoice(ctx, p, m); err != nil {

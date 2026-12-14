@@ -17,7 +17,7 @@ import (
 
 type wideOutput struct{ silentOutput }
 
-func (wideOutput) SupportsVoice48k() bool { return true }
+func (wideOutput) SupportsVoiceRate(rate int32) bool { return rate == 48000 }
 
 func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 	dir := t.TempDir()

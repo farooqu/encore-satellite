@@ -13,7 +13,7 @@ import (
 // Speaker is implemented by Android AudioTrack. Epoch fencing prevents a write
 // already crossing JNI from resuming after a concurrent stop or privacy action.
 type Speaker interface {
-	SupportsVoice48k() bool
+	SupportsVoiceRate(rate int32) bool
 	WriteVoice(pcm []byte, rate int32, epoch int64) bool
 	DrainVoice(epoch int64) bool
 	FlushVoice(epoch int64)
@@ -22,27 +22,26 @@ type Speaker interface {
 type Playback struct {
 	speaker Speaker
 	epoch   atomic.Int64
+	rate24  bool
+	rate48  bool
 }
 
-type playback48k struct{ *Playback }
-
-func NewPlayback(s Speaker) audio.Playback {
-	p := &Playback{speaker: s}
-	if s.SupportsVoice48k() {
-		return playback48k{p}
-	}
-	return p
+func NewPlayback(s Speaker) *Playback {
+	return &Playback{speaker: s, rate24: s.SupportsVoiceRate(24000), rate48: s.SupportsVoiceRate(48000)}
 }
 
-func (p playback48k) Write48k(ctx context.Context, samples []int16) error {
-	return p.write(ctx, samples, 48000)
+func (p *Playback) SupportsRate(rate int) bool {
+	return rate == audio.SampleRate || (rate == 24000 && p.rate24) || (rate == 48000 && p.rate48)
 }
 
 func (p *Playback) Write(ctx context.Context, samples []int16) error {
-	return p.write(ctx, samples, audio.SampleRate)
+	return p.WriteAtRate(ctx, audio.SampleRate, samples)
 }
 
-func (p *Playback) write(ctx context.Context, samples []int16, rate int32) error {
+func (p *Playback) WriteAtRate(ctx context.Context, rate int, samples []int16) error {
+	if !p.SupportsRate(rate) {
+		return errors.New("android: unsupported voice sample rate")
+	}
 	// Bind the epoch before checking cancellation so a concurrent cancel+Flush
 	// cannot admit old work with the new epoch at the native equality fence.
 	epoch := p.epoch.Load()
@@ -53,7 +52,7 @@ func (p *Playback) write(ctx context.Context, samples []int16, rate int32) error
 	for i, v := range samples {
 		binary.LittleEndian.PutUint16(pcm[2*i:], uint16(v))
 	}
-	if !p.speaker.WriteVoice(pcm, rate, epoch) {
+	if !p.speaker.WriteVoice(pcm, int32(rate), epoch) {
 		return errors.New("android: voice write stopped")
 	}
 	return ctx.Err()

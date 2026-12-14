@@ -13,7 +13,7 @@ import (
 
 type output struct{}
 
-func (output) SupportsVoice48k() bool               { return false }
+func (output) SupportsVoiceRate(int32) bool         { return false }
 func (output) WriteVoice([]byte, int32, int64) bool { return true }
 func (output) DrainVoice(int64) bool                { return true }
 func (output) FlushVoice(int64)                     {}

@@ -237,7 +237,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         recorder = null
     }
 
-    override fun supportsVoice48k(): Boolean = openTrack(48000)?.let {
+    override fun supportsVoiceRate(rate: Int): Boolean = openTrack(rate)?.let {
         it.release()
         true
     } ?: false
@@ -250,7 +250,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setAudioFormat(format(AudioFormat.CHANNEL_OUT_MONO, rate))
-                .setBufferSizeInBytes(maxOf(rate * 2 / 5, minimum)) // At least 200 ms at either rate.
+                .setBufferSizeInBytes(maxOf(rate * 2 / 5, minimum)) // At least 200 ms.
                 .setTransferMode(AudioTrack.MODE_STREAM).build().let {
                     if (it.state == AudioTrack.STATE_INITIALIZED && it.sampleRate == rate) it
                     else { it.release(); null }

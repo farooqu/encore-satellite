@@ -1,7 +1,8 @@
 package mobile
 
 import (
-	"io"
+	"encoding/binary"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,13 +13,26 @@ import (
 )
 
 func TestAndroidESPHomeAnnouncementsUseVoiceOutputThroughDrain(t *testing.T) {
+	for _, test := range []struct {
+		rate       uint32
+		supports24 bool
+	}{{16000, false}, {16000, true}, {24000, true}, {48000, true}} {
+		t.Run(fmt.Sprintf("%d/24k=%t", test.rate, test.supports24), func(t *testing.T) {
+			testAndroidESPHomeAnnouncement(t, test.rate, test.supports24)
+		})
+	}
+}
+
+func testAndroidESPHomeAnnouncement(t *testing.T, rate uint32, supports24 bool) {
 	const pcm = "\x00\x80\x34\x12\xff\x7f"
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Fixed-size PCM16, 16 kHz mono WAV with three asymmetric samples.
-		_, _ = io.WriteString(w, "RIFF\x2a\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x06\x00\x00\x00"+pcm)
+		wav := []byte("RIFF\x2a\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x10\x00data\x06\x00\x00\x00" + pcm)
+		binary.LittleEndian.PutUint32(wav[24:], rate)
+		binary.LittleEndian.PutUint32(wav[28:], rate*2)
+		_, _ = w.Write(wav)
 	}))
 	t.Cleanup(fixture.Close)
-	output := &announcementOutput{pcm: make(chan string, 1), draining: make(chan struct{}, 1),
+	output := &announcementOutput{rate: int32(rate), supports24: supports24, pcm: make(chan string, 1), draining: make(chan struct{}, 1),
 		complete: make(chan struct{}), flushed: make(chan struct{}, 1)}
 	r, err := Open(t.TempDir(), output)
 	if err != nil {
@@ -50,6 +64,20 @@ listing:
 	wantFeatures := uint32(esphome.MediaPlayerFeaturePlayMedia | esphome.MediaPlayerFeatureAnnounce | esphome.MediaPlayerFeatureStop)
 	if entity == nil || entity.ObjectId != "announcements" || entity.DisabledByDefault || entity.FeatureFlags != wantFeatures {
 		t.Fatal("incorrect announcement discovery", entity)
+	}
+	wantAnnouncement := uint32(16000)
+	if supports24 {
+		wantAnnouncement = 24000
+	}
+	formats := entity.SupportedFormats
+	if len(formats) != 2 || formats[0].Purpose != api.MediaPlayerFormatPurpose_MEDIA_PLAYER_FORMAT_PURPOSE_DEFAULT ||
+		formats[0].SampleRate != 16000 || formats[1].Purpose != api.MediaPlayerFormatPurpose_MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT || formats[1].SampleRate != wantAnnouncement {
+		t.Fatalf("incorrect default and announcement format order: %v", formats)
+	}
+	for _, format := range formats {
+		if format.Format != "wav" || format.SampleBytes != 2 || format.NumChannels != 1 {
+			t.Fatalf("incorrect WAV format: %v", format)
+		}
 	}
 	// Wait for the first media player state, rather than skipping an incorrect
 	// state and mistaking a later update for the expected transition.
@@ -95,14 +123,18 @@ listing:
 }
 
 type announcementOutput struct {
+	rate                        int32
+	supports24                  bool
 	pcm                         chan string
 	draining, complete, flushed chan struct{}
 }
 
-func (o *announcementOutput) SupportsVoice48k() bool { return true }
+func (o *announcementOutput) SupportsVoiceRate(rate int32) bool {
+	return rate == 48000 || (rate == 24000 && o.supports24)
+}
 
 func (o *announcementOutput) WriteVoice(pcm []byte, rate int32, _ int64) bool {
-	if rate != 16000 { // Local ESPHome announcements must stay at 16 kHz even on a wideband host.
+	if rate != o.rate {
 		return false
 	}
 	o.pcm <- string(pcm)

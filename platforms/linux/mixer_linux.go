@@ -36,7 +36,6 @@ const (
 )
 
 const (
-	voiceChunk    = 320  // 20 ms at 16 kHz, independent of the DMA lead.
 	voicePreroll  = 1920 // 40 ms of converted voice before starting or resuming.
 	voiceCapacity = 3 * 2048
 	musicCapacity = 4800 // 100 ms, in addition to bounded companion IPC.
@@ -74,7 +73,7 @@ type Mixer struct {
 	generation          uint64
 	voiceCancel         context.CancelCauseFunc
 	resample            interpolator
-	resampled           bool
+	voiceUpsample       int
 	tail                bool
 	epoch               uint64
 	played              func(uint32, int64)
@@ -94,7 +93,6 @@ func NewMixer(pcm TimedPCM, mixAhead int) *Mixer {
 	if p, ok := pcm.(pacedPCM); ok && p.PlaybackPaced() {
 		m.pacer = p
 	}
-	m.resample.init()
 	go m.run()
 	return m
 }
@@ -192,38 +190,39 @@ func (m *Mixer) voiceOp(ctx context.Context, op func(uint64) error) error {
 }
 
 func (m *Mixer) Write(ctx context.Context, samples []int16) error {
-	return m.writeVoice(ctx, samples, false)
+	return m.WriteAtRate(ctx, audio.SampleRate, samples)
 }
 
-func (m *Mixer) Write48k(ctx context.Context, samples []int16) error {
-	return m.writeVoice(ctx, samples, true)
+func (*Mixer) SupportsRate(rate int) bool {
+	return rate == audio.SampleRate || rate == 24000 || rate == 48000
 }
 
-func (m *Mixer) writeVoice(ctx context.Context, samples []int16, native48k bool) error {
+func (m *Mixer) WriteAtRate(ctx context.Context, rate int, samples []int16) error {
+	if !m.SupportsRate(rate) {
+		return errors.New("linux: unsupported voice sample rate")
+	}
 	if len(samples) == 0 || len(samples) > 2048 {
 		return errors.New("linux: invalid voice block")
 	}
+	factor := 48000 / rate
 	return m.voiceOp(ctx, func(g uint64) error {
 		for len(samples) > 0 {
 			// Convert at most 20 ms while earlier voice is still
 			// queued. A maximum wire block must not wait for the queue to empty
 			// and leave fill padding its last partial block with silence.
-			n := min(len(samples), voiceChunk)
-			if native48k {
-				n = min(len(samples), voiceChunk*3)
-			}
+			n := min(len(samples), rate/50)
 			// Serial owns the FIR snapshot while the hardware clock keeps
 			// running; Flush/recovery fence each bounded chunk's commit.
 			r := m.resample
 			m.mu.Unlock()
 			var converted []float64
-			if native48k {
+			if factor == 1 {
 				converted = make([]float64, n)
 				for i, sample := range samples[:n] {
 					converted[i] = float64(sample)
 				}
 			} else {
-				converted = r.append(make([]float64, 0, n*3), samples[:n])
+				converted = r.append(make([]float64, 0, n*factor), samples[:n], factor)
 			}
 			m.mu.Lock()
 			if len(m.voice)+len(converted) > voiceCapacity {
@@ -233,7 +232,7 @@ func (m *Mixer) writeVoice(ctx context.Context, samples []int16, native48k bool)
 				return err
 			}
 			m.resample = r
-			m.resampled = !native48k
+			m.voiceUpsample = factor
 			m.voice = append(m.voice, converted...)
 			m.voicePending += len(converted)
 			m.tail = false
@@ -249,12 +248,13 @@ func (m *Mixer) writeVoice(ctx context.Context, samples []int16, native48k bool)
 func (m *Mixer) Drain(ctx context.Context) error {
 	return m.voiceOp(ctx, func(g uint64) error {
 		if !m.tail {
-			if m.resampled {
-				if err := m.wait(ctx, g, func() bool { return len(m.voice)+63 <= voiceCapacity }); err != nil {
+			if factor := m.voiceUpsample; factor > 1 {
+				zeroSamples := (62 + factor - 1) / factor // Feed the full 63-tap filter tail.
+				if err := m.wait(ctx, g, func() bool { return len(m.voice)+zeroSamples*factor <= voiceCapacity }); err != nil {
 					return err
 				}
-				m.voice = m.resample.append(m.voice, make([]int16, 21))
-				m.voicePending += 63
+				m.voice = m.resample.append(m.voice, make([]int16, zeroSamples), factor)
+				m.voicePending += zeroSamples * factor
 			}
 			m.tail = true
 			m.notifyOwner()
@@ -265,7 +265,7 @@ func (m *Mixer) Drain(ctx context.Context) error {
 		m.voiceCancel = nil
 		m.voiceStarted = false
 		m.resample.reset()
-		m.resampled = false
+		m.voiceUpsample = 0
 		return nil
 	})
 }
@@ -278,7 +278,7 @@ func (m *Mixer) Flush() {
 	m.invalidateVoice(audio.ErrPlaybackInterrupted)
 	m.voice = m.voice[:0]
 	m.resample.reset()
-	m.resampled = false
+	m.voiceUpsample = 0
 	m.tail = false
 	m.requestPurge(purgeVoice)
 }
@@ -472,7 +472,7 @@ func (m *Mixer) rebuild(voice, music bool) {
 			m.invalidateVoice(audio.ErrPlaybackInterrupted)
 			m.voice = m.voice[:0]
 			m.resample.reset()
-			m.resampled = false
+			m.voiceUpsample = 0
 			m.tail = false
 			voice = true
 			break
@@ -526,7 +526,7 @@ func (m *Mixer) recover(err error) {
 	m.voicePending, m.tail = 0, false
 	m.voiceStarted = false
 	m.resample.reset()
-	m.resampled = false
+	m.voiceUpsample = 0
 	m.invalidateMusic()
 	m.signal()
 	m.mu.Unlock()
@@ -711,40 +711,44 @@ func (m *Mixer) Err() error {
 }
 
 // Causal 63-tap Blackman-windowed sinc interpolator. Filtering the zero-inserted
-// 3x stream removes the imaging that sample repetition would send to the DAC.
+// 2x or 3x stream removes the imaging that sample repetition would send to the DAC.
 // Its 31-frame group delay is 0.65 ms; Drain feeds the finite tail, Flush resets it.
 type interpolator struct {
-	taps    [63]float64
 	history [63]float64
 	pos     int
 }
 
-func (r *interpolator) init() {
+var voiceTaps = [2][63]float64{interpolationTaps(2), interpolationTaps(3)}
+
+func interpolationTaps(factor int) (taps [63]float64) {
+	cutoff := 0.9 / float64(factor)
 	var sum float64
-	for i := range r.taps {
+	for i := range taps {
 		x := float64(i - 31)
-		v := 0.3
+		v := cutoff
 		if x != 0 {
-			v = math.Sin(math.Pi*0.3*x) / (math.Pi * x)
+			v = math.Sin(math.Pi*cutoff*x) / (math.Pi * x)
 		}
 		v *= 0.42 - 0.5*math.Cos(2*math.Pi*float64(i)/62) + 0.08*math.Cos(4*math.Pi*float64(i)/62)
-		r.taps[i] = v
+		taps[i] = v
 		sum += v
 	}
-	for i := range r.taps {
-		r.taps[i] *= 3 / sum
+	for i := range taps {
+		taps[i] *= float64(factor) / sum
 	}
+	return taps
 }
 func (r *interpolator) reset() { clear(r.history[:]); r.pos = 0 }
-func (r *interpolator) append(out []float64, in []int16) []float64 {
+func (r *interpolator) append(out []float64, in []int16, factor int) []float64 {
+	taps := &voiceTaps[factor-2]
 	for _, sample := range in {
-		for phase := 0; phase < 3; phase++ {
+		for phase := 0; phase < factor; phase++ {
 			r.history[r.pos] = 0
 			if phase == 0 {
 				r.history[r.pos] = float64(sample)
 			}
 			var v float64
-			for j, tap := range r.taps {
+			for j, tap := range taps {
 				v += r.history[(r.pos-j+63)%63] * tap
 			}
 			r.pos = (r.pos + 1) % 63

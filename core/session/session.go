@@ -934,9 +934,16 @@ func (e *Engine) Output(generation uint64, samples []int16) error {
 	return e.OutputAtRate(generation, audio.SampleRate, samples)
 }
 
-func (e *Engine) Supports48k() bool {
-	_, ok := e.player.(audio.Playback48k)
-	return ok
+func (e *Engine) SupportsOutputRate(rate int) bool { return e.outputWriter(rate) != nil }
+
+func (e *Engine) outputWriter(rate int) func(context.Context, []int16) error {
+	if rate == audio.SampleRate {
+		return e.player.Write
+	}
+	if p, ok := e.player.(audio.RatePlayback); ok && p.SupportsRate(rate) {
+		return func(ctx context.Context, samples []int16) error { return p.WriteAtRate(ctx, rate, samples) }
+	}
+	return nil
 }
 
 func (e *Engine) OutputAtRate(generation uint64, rate int, samples []int16) error {
@@ -952,13 +959,9 @@ func (e *Engine) outputSamples(generation, monitorID uint64, rate int, samples [
 	if len(samples) == 0 || len(samples) > 2048 {
 		return errors.New("session: invalid output block")
 	}
-	write := e.player.Write
-	if rate != audio.SampleRate {
-		p, ok := e.player.(audio.Playback48k)
-		if rate != 48000 || !ok {
-			return errors.New("session: unsupported output sample rate")
-		}
-		write = p.Write48k
+	write := e.outputWriter(rate)
+	if write == nil {
+		return errors.New("session: unsupported output sample rate")
 	}
 	e.mu.Lock()
 	if generation != e.generation || e.link == nil {

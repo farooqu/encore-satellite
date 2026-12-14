@@ -35,11 +35,17 @@ func (e *Engine) StopAnnouncement(cause error) error {
 	return nil
 }
 
-// Announce owns the shared voice lane while stream fetches/decodes a local media
-// URL. The stream must honor ctx and call write serially with bounded PCM16/16k
-// mono blocks. Stop, privacy, disconnect and parent cancellation fence it just
-// like wire audio. No backend is required for standalone HA announcements.
+// Announce plays a local 16 kHz mono PCM16 stream on the shared voice lane.
 func (e *Engine) Announce(parent context.Context, stream func(context.Context, func([]int16) error) error) (AnnouncementResult, error) {
+	return e.AnnounceAtRate(parent, func(ctx context.Context, write func(int, []int16) error) error {
+		return stream(ctx, func(samples []int16) error { return write(audio.SampleRate, samples) })
+	})
+}
+
+// AnnounceAtRate lets the stream obtain its rate while fetching the media.
+// The stream must honor ctx and write bounded mono PCM16 blocks serially at
+// one rate. Stop, privacy, disconnect and cancellation fence it like wire audio.
+func (e *Engine) AnnounceAtRate(parent context.Context, stream func(context.Context, func(int, []int16) error) error) (AnnouncementResult, error) {
 	result := AnnouncementResult{Drain: "not_attempted"}
 	e.mu.Lock()
 	if err := parent.Err(); err != nil {
@@ -77,14 +83,18 @@ func (e *Engine) Announce(parent context.Context, stream func(context.Context, f
 	defer stop()
 
 	result.Outcome = "stream_failed"
-	err := stream(output, func(samples []int16) error {
+	err := stream(output, func(rate int, samples []int16) error {
 		if len(samples) == 0 || len(samples) > 2048 {
 			return errors.New("session: invalid announcement block")
 		}
 		if err := output.Err(); err != nil {
 			return err
 		}
-		if err := e.player.Write(output, samples); err != nil {
+		write := e.outputWriter(rate)
+		if write == nil {
+			return errors.New("session: unsupported announcement sample rate")
+		}
+		if err := write(output, samples); err != nil {
 			result.Outcome = "write_failed"
 			return err
 		}

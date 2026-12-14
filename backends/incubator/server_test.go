@@ -58,11 +58,23 @@ func (s *speaker) Drain(ctx context.Context) error {
 
 type rateSpeaker struct {
 	speaker
-	native speaker
+	native, at24 speaker
+	no24         bool
 }
 
-func (s *rateSpeaker) Write48k(ctx context.Context, pcm []int16) error {
-	return s.native.Write(ctx, pcm)
+func (s *rateSpeaker) SupportsRate(rate int) bool {
+	return rate == 16000 || (rate == 24000 && !s.no24) || rate == 48000
+}
+
+func (s *rateSpeaker) WriteAtRate(ctx context.Context, rate int, pcm []int16) error {
+	switch rate {
+	case 24000:
+		return s.at24.Write(ctx, pcm)
+	case 48000:
+		return s.native.Write(ctx, pcm)
+	default:
+		return fmt.Errorf("unexpected sample rate: %d", rate)
+	}
 }
 
 func start(t *testing.T, p *speaker) (*session.Engine, string) {
@@ -414,12 +426,13 @@ func TestNativePlaybackRateIsNegotiatedPerConnection(t *testing.T) {
 	c := connect(t, address)
 	hello := object(t, receive(t, c, 0x01))
 	rates, _ := hello["output_sample_rates"].([]any)
-	if hello["protocol"] != float64(3) || hello["sample_rate"] != float64(16000) || !slices.Equal(rates, []any{float64(16000), float64(48000)}) {
+	if hello["protocol"] != float64(3) || hello["sample_rate"] != float64(16000) || !slices.Equal(rates, []any{float64(16000), float64(24000), float64(48000)}) {
 		t.Fatal(hello)
 	}
 	play := func(c net.Conn, value byte) {
 		send(t, c, 0x12, []byte(`{"type":"announcement","data":{"active":true}}`))
 		send(t, c, 0x10, []byte{value, 0})
+		send(t, c, 0x10, []byte{0xff, 0x80, value, 0x7f})
 		send(t, c, 0x11, nil)
 		receive(t, c, 0x06)
 	}
@@ -429,7 +442,13 @@ func TestNativePlaybackRateIsNegotiatedPerConnection(t *testing.T) {
 	play(c, 23)
 	_ = c.Close()
 	c = reconnect(t, address)
+	send(t, c, 0x15, []byte(`{"output_sample_rate":24000}`))
+	send(t, c, 0x15, []byte(`{"output_sample_rate":48000}`)) // First CONFIG wins, even before playback.
+	play(c, 31)
+	_ = c.Close()
+	c = reconnect(t, address)
 	send(t, c, 0x15, []byte(`{"output_sample_rate":44100}`))
+	send(t, c, 0x15, []byte(`{"output_sample_rate":24000}`)) // Refused CONFIG still locks the default.
 	play(c, 37)
 	_ = c.Close()
 	c = reconnect(t, address)
@@ -439,13 +458,30 @@ func TestNativePlaybackRateIsNegotiatedPerConnection(t *testing.T) {
 	for _, test := range []struct {
 		out  *speaker
 		want []int16
-	}{{&p.speaker, []int16{37, 41, 59}}, {&p.native, []int16{11, 23}}} {
+	}{{&p.speaker, []int16{37, 41, 59}}, {&p.native, []int16{11, 23}}, {&p.at24, []int16{31}}} {
+		var want []int16
+		for _, value := range test.want {
+			want = append(want, value, -32513, 32512+value)
+		}
 		test.out.mu.Lock()
 		got := slices.Clone(test.out.pcm)
 		test.out.mu.Unlock()
-		if !slices.Equal(got, test.want) {
-			t.Fatalf("played %v, want %v", got, test.want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("played %v, want %v", got, want)
 		}
+	}
+	limited := &rateSpeaker{no24: true}
+	c = connect(t, serveTest(t, &incubator.Server{Engine: session.New(limited), Name: "test", MAC: "02:00:00:00:00:01"}))
+	hello = object(t, receive(t, c, 0x01))
+	if rates, _ := hello["output_sample_rates"].([]any); !slices.Equal(rates, []any{float64(16000), float64(48000)}) {
+		t.Fatal(hello)
+	}
+	send(t, c, 0x15, []byte(`{"output_sample_rate":24000}`))
+	play(c, 67)
+	limited.mu.Lock()
+	defer limited.mu.Unlock()
+	if !slices.Equal(limited.pcm, []int16{67, -32513, 32579}) {
+		t.Fatalf("unadvertised CONFIG did not retain 16 kHz: %v", limited.pcm)
 	}
 }
 

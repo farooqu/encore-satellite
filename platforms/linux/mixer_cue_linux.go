@@ -22,8 +22,8 @@ func (m *Mixer) TryCue(samples []int16) bool {
 		return false
 	}
 	m.resample.reset()
-	m.voice = m.resample.append(m.voice, samples)
-	m.voice = m.resample.append(m.voice, make([]int16, 21))
+	m.voice = m.resample.append(m.voice, samples, 3)
+	m.voice = m.resample.append(m.voice, make([]int16, 21), 3)
 	m.voicePending += (len(samples) + 21) * 3
 	m.tail = true
 	m.voiceStarted = true // A complete cue may play even if a short Write follows before refill.

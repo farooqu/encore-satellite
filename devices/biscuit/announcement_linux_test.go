@@ -218,6 +218,12 @@ listing:
 	allowTruncatedEOF := make(chan struct{})
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/unsupported-on-this-output.wav":
+			high := slices.Clone(wav)
+			binary.LittleEndian.PutUint32(high[24:], 24000)
+			binary.LittleEndian.PutUint32(high[28:], 48000)
+			w.Write(high)
+			return
 		case "/stalled.wav":
 			w.Write(wav[:44])
 			w.(http.Flusher).Flush()
@@ -304,6 +310,8 @@ listing:
 	state(api.MediaPlayerState_MEDIA_PLAYER_STATE_IDLE)
 	receipt("completed accepted_blocks=1000 accepted_samples=320000 drain=ok")
 
+	play("/unsupported-on-this-output.wav") // This test sink only supports 16 kHz.
+	receipt("wav_failed accepted_blocks=0 accepted_samples=0 drain=not_attempted")
 	play("/bad-redirect.wav")
 	receipt("http_failed accepted_blocks=0 accepted_samples=0 drain=not_attempted")
 	play("/truncated.wav")

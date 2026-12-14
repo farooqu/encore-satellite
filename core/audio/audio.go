@@ -43,11 +43,12 @@ type Playback interface {
 	Flush()
 }
 
-// Playback48k extends the 16 kHz playback contract with native 48 kHz mono PCM.
-// Both rates share the same stream cancellation, drain and flush semantics.
-type Playback48k interface {
+// RatePlayback adds optional mono PCM16 output rates to the 16 kHz contract.
+// All rates share stream cancellation, drain and flush semantics.
+type RatePlayback interface {
 	Playback
-	Write48k(context.Context, []int16) error
+	SupportsRate(rate int) bool
+	WriteAtRate(context.Context, int, []int16) error
 }
 
 // PlaybackStream is implemented by outputs that can invalidate a whole stream

@@ -418,7 +418,7 @@ func (d *biscuitControls) writable() controls.Bindings {
 		)
 	}
 	if d.announcements != nil {
-		bindings = append(bindings, controls.Announcements.Bind(d.announcements.Command))
+		bindings = append(bindings, d.announcements.Binding())
 	}
 	if d.ring != nil {
 		bindings = append(bindings,
