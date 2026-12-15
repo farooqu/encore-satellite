@@ -1,7 +1,12 @@
 package com.encore.satellite
 
+import android.os.Build
 import com.sendspindroid.sendspin.audio.AudioSink
 import com.sendspindroid.sendspin.createAudioTrackSink
+
+// The omni Portal returned fewer silent microphone blocks during Assistant playback.
+internal fun usesAssistantPlayback(manufacturer: String?, device: String?) =
+    manufacturer == "Facebook" && device == "omni"
 
 /** Each Sendspin sink has its own hardware clock, including during format handoff. */
 internal class MusicReference(private val now: () -> Long = System::nanoTime) {
@@ -12,7 +17,8 @@ internal class MusicReference(private val now: () -> Long = System::nanoTime) {
     private var expiredGeneration = 0L
 
     fun createSink(rate: Int, channels: Int, bits: Int, bufferSize: Int): AudioSink {
-        val sink = createAudioTrackSink(rate, channels, bits, bufferSize)
+        val sink = createAudioTrackSink(rate, channels, bits, bufferSize,
+            assistantPlayback = usesAssistantPlayback(Build.MANUFACTURER, Build.DEVICE))
         return wrap(sink, rate, channels, bits) { sink.routedDeviceId to sink.underrunCount }
     }
 

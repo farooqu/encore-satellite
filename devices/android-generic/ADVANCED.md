@@ -185,7 +185,13 @@ invalidate the old mapping. Unusable timing substitutes silence, not raw mic
 audio; native initialization or processing failure uses the existing capture
 failure/mute path. This is still experimental timing: the PCM tap is before
 Android's system volume, mixer and vendor DSP, not a measurement at the speaker.
-Sendspin keeps its separate `USAGE_MEDIA` sink. When Encore uses AEC3, it also
+Sendspin uses a separate `USAGE_MEDIA` / `CONTENT_TYPE_MUSIC` track except on
+Facebook `omni` Portals, where it requests `USAGE_ASSISTANT` / `CONTENT_TYPE_SPEECH`.
+In two paired trials on one Android 10 Portal with `UNPROCESSED` input, the mic
+returned all zeros in 26% of blocks with Assistant versus 65.5% with Media.
+Room speech varied, so verify wake detection with real Sendspin playback at the
+same volume. Check music quality, volume controls, ducking and group sync too.
+Audio focus remains media on all devices. When Encore uses AEC3, it also
 tracks PCM accepted by the Sendspin `AudioTrack` after sync corrections, downmixes
 its presented stereo audio, applies the track's mute and ducking gain, and adds
 it to the voice reference on the same clock. It does not capture Android system

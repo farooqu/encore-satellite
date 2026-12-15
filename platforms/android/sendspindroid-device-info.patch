@@ -80,7 +80,7 @@ diff --git a/android/shared/src/commonMain/kotlin/com/sendspindroid/sendspin/pro
 diff --git a/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt b/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt
 --- a/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt
 +++ b/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPlayer.kt
-@@ -94,9 +94,9 @@
+@@ -94,9 +94,10 @@
   * AudioTrack.
   */
 -private fun defaultSinkFactory(
@@ -89,14 +89,26 @@ diff --git a/android/player/src/main/java/com/sendspindroid/sendspin/SyncAudioPl
      channels: Int,
      bitDepth: Int,
      bufferSize: Int,
++    assistantPlayback: Boolean = false,
 -): AudioSink {
 +): AudioTrackSink {
      val channelConfig = when (channels) {
-@@ -201,6 +201,6 @@
+@@ -122,8 +123,8 @@
+     val track = AudioTrack.Builder()
+         .setAudioAttributes(
+             AudioAttributes.Builder()
+-                .setUsage(AudioAttributes.USAGE_MEDIA)
+-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
++                .setUsage(if (assistantPlayback) AudioAttributes.USAGE_ASSISTANT else AudioAttributes.USAGE_MEDIA)
++                .setContentType(if (assistantPlayback) AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC)
+                 .build()
+         )
+         .setAudioFormat(
+@@ -201,6 +202,6 @@
      // and passed in rather than queried inside the factory.
      private val sinkFactory: (sampleRate: Int, channels: Int, bitDepth: Int, bufferSize: Int) -> AudioSink =
 -        ::defaultSinkFactory,
-+        ::createAudioTrackSink,
++        { rate, channels, bits, size -> createAudioTrackSink(rate, channels, bits, size) },
  ) {
      companion object {
          // Sync correction thresholds (microseconds), from the spec's suggested

@@ -11,6 +11,13 @@ class MusicReferenceTest {
     private val start = 2_000_000_000L
     private val block = ByteArray(AEC_BLOCK_BYTES)
 
+    @Test fun onlyOmniPortalsUseAssistantPlayback() {
+        assertTrue(usesAssistantPlayback("Facebook", "omni"))
+        assertFalse(usesAssistantPlayback("Facebook", "aloha"))
+        assertFalse(usesAssistantPlayback("Other", "omni"))
+        assertFalse(usesAssistantPlayback("Amazon", "rook"))
+    }
+
     @Test fun acceptedStereoFramesMixAtTheirPresentationTimeWithTheCurrentGain() {
         val output = ClockedSink()
         val sink = music.wrap(output, 48_000, 2, 24) { output.route to 0 }
