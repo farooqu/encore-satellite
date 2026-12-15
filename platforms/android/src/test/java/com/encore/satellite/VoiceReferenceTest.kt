@@ -99,6 +99,32 @@ class VoiceReferenceTest {
         assertArrayEquals(pcm(500, 300, -1200, 200, 0, 0, 200, 0), block.copyOf(16))
     }
 
+    @Test fun speakerTimestampCanTakeOverFromAnEarlierMixerHead() {
+        reference.startTrack(48000)
+        // A distinct sample per millisecond catches use of the mixer position
+        // instead of what the speaker presented 148 ms behind it.
+        val audio = pcm(*IntArray(48 * 800) { 1000 + it / 48 })
+        reference.accepted(audio, 0, audio.size)
+        for (ms in 40..640 step 40) {
+            val now = at(ms * 16)
+            val presented = ms - 148
+            val timestamp = if (presented > 0) presented * 48L to now else null
+            reference.observe(ms * 48L, now, 7, 0, timestamp)
+            if (timestamp == null) continue
+            for (offset in -10..20 step 10) {
+                assertTrue("at $ms + $offset ms", reference.render(at((ms + offset) * 16), block))
+                assertEquals(1000 + presented + offset, pcm16(block, 0))
+                assertEquals(1000 + presented + offset + 9, pcm16(block, 318))
+            }
+        }
+        assertEquals(1L, reference.generation) // Re-align AEC once, not every mixer period.
+
+        // A real jump on the established speaker clock must still invalidate it.
+        reference.observe(680 * 48L, at(680 * 16), 7, 0, 600 * 48L to at(680 * 16))
+        assertFalse(reference.render(at(670 * 16), block))
+        assertEquals(2L, reference.generation)
+    }
+
     @Test fun aRegressedHeadCannotBorrowTheOldTrackClock() {
         val pcm = pcm(*(IntArray(320) { 100 + it }))
         reference.accepted(pcm, 0, pcm.size)

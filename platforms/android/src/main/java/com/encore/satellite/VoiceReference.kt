@@ -16,6 +16,7 @@ internal class VoiceReference {
         var floor = 0L
         var anchorFrame = 0L
         var anchorTime: Long? = null
+        var hardwareAnchor = false
         var route: Int? = null
         var underruns = 0
         var clockLost = false
@@ -97,19 +98,25 @@ internal class VoiceReference {
         }
         val nextFrame = hardware?.first ?: t.head
         val nextTime = hardware?.second ?: now
+        val acquiringHardware = hardware != null && !t.hardwareAnchor
         val clockJump = t.anchorTime?.let {
             val elapsed = (nextFrame - t.anchorFrame) * VOICE_FRAME_NS * t.frameWidth / t.stride
-            t.head > lastHead && kotlin.math.abs(nextTime - it - elapsed) > 35_000_000L
+            (t.head > lastHead || acquiringHardware) && kotlin.math.abs(nextTime - it - elapsed) > 35_000_000L
         } ?: false
         // An underrun after the whole queue played must not erase its echo tail.
         val underrunWithQueuedPcm = underruns != t.underruns && t.head < t.written
-        if (lastHead > 0 && (route != t.route || underrunWithQueuedPcm || clockJump)) {
+        if (lastHead > 0 && (route != t.route || underrunWithQueuedPcm || (clockJump && !acquiringHardware))) {
             // The old mapping must not stretch through a route transition or
             // through silence inserted by an underrun.
             t.floor = t.head
             t.anchorTime = null
             retired = null
             invalidate(now)
+        } else if (clockJump) {
+            // The mixer can be far ahead of the speaker. Reset AEC on handoff,
+            // but advancing the floor to the mixer would reject the speaker's
+            // next timestamps and repeatedly put us back on the mixer clock.
+            generation++
         }
         t.route = route
         t.underruns = underruns
@@ -118,6 +125,7 @@ internal class VoiceReference {
             // playback-head observation. Never advance the anchor on a stall.
             t.anchorFrame = nextFrame
             t.anchorTime = nextTime
+            t.hardwareAnchor = hardware != null
         }
     }
 
