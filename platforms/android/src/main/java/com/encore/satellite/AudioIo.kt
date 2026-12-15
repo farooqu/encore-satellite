@@ -36,7 +36,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
     val captureProblem: String get() = runCatching {
         when {
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "Microphone permission required"
-            context.getSystemService(AudioManager::class.java).isMicrophoneMute -> "Microphone blocked by Android"
+            checkNotNull(context.getSystemService(AudioManager::class.java)).isMicrophoneMute -> "Microphone blocked by Android"
             !recording || microphone.at == 0L || SystemClock.elapsedRealtimeNanos() - microphone.at !in 0..250_000_000L -> "Microphone unavailable"
             Build.VERSION.SDK_INT >= 29 -> when (recorder?.activeRecordingConfiguration?.isClientSilenced) {
                 true -> "Microphone silenced by Android"
@@ -88,10 +88,9 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
     }
 
     @SuppressLint("MissingPermission") // startCapture checks the permission before opening either source.
-    private fun openCapture(platformAec: Boolean): Pair<AudioRecord, AcousticEchoCanceler?> {
+    private fun openCapture(source: Int): Pair<AudioRecord, AcousticEchoCanceler?> {
         val input = AudioRecord.Builder()
-            .setAudioSource(if (platformAec) MediaRecorder.AudioSource.VOICE_COMMUNICATION
-                else MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            .setAudioSource(source)
             .setAudioFormat(format(AudioFormat.CHANNEL_IN_MONO))
             .setBufferSizeInBytes(maxOf(6400, AudioRecord.getMinBufferSize(16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
@@ -99,7 +98,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
         var effect: AcousticEchoCanceler? = null
         try {
             check(input.state == AudioRecord.STATE_INITIALIZED)
-            if (platformAec) {
+            if (source == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
                 effect = checkNotNull(AcousticEchoCanceler.create(input.audioSessionId))
                 check(effect.enabled || effect.setEnabled(true) == AudioEffect.SUCCESS)
             }
@@ -116,16 +115,21 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
 
     internal val usingAndroidAec: Boolean get() = platformEffect != null
 
-    fun startCapture(consume: (ByteArray) -> Unit, failure: () -> Unit, forceAec3: Boolean = false) {
+    fun startCapture(consume: (primary: ByteArray, aec: ByteArray) -> Unit, failure: () -> Unit, forceAec3: Boolean = false) {
         if (recording) return
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         val platform = if (preferPlatformAec && !forceAec3) try {
-            if (AcousticEchoCanceler.isAvailable()) openCapture(platformAec = true) else null
+            if (AcousticEchoCanceler.isAvailable()) openCapture(MediaRecorder.AudioSource.VOICE_COMMUNICATION) else null
         } catch (error: RuntimeException) {
             Log.w("EncoreAudio", "Android session AEC unavailable; using Encore AEC3", error)
             null
         } else null
-        val (input, effect) = platform ?: openCapture(platformAec = false)
+        val (input, effect) = platform ?: try {
+            openCapture(MediaRecorder.AudioSource.UNPROCESSED)
+        } catch (error: RuntimeException) {
+            Log.w("EncoreAudio", "Unprocessed input unavailable; using voice recognition with AEC3", error)
+            openCapture(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        }
         platformEffect = effect
         recorder = input
         recording = true
@@ -136,6 +140,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                 if (effect == null && reference != null) aec = VoiceAec()
                 val diagnostics = if (BuildConfig.DEV_AEC_SETTINGS && aec != null) AecDiagnostics() else null
                 val block = ByteArray(if (aec != null) AEC_BLOCK_BYTES else 640)
+                val primary = if (aec != null) ByteArray(AEC_BLOCK_BYTES) else block
                 val render = ByteArray(AEC_BLOCK_BYTES)
                 val captureTimestamp = AudioTimestamp()
                 var framesRead = 0L
@@ -159,6 +164,15 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         val now = System.nanoTime()
                         val frameCount = count / 2
                         val route = input.routedDevice?.id
+                        if (diagnostics != null && (lastRead == 0L || route != inputRoute)) {
+                            val supported = context.getSystemService(AudioManager::class.java)
+                                ?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED)
+                            val mapping = if (Build.VERSION.SDK_INT >= 28) runCatching {
+                                input.activeMicrophones.flatMap { mic -> mic.channelMapping.map { it.second } }
+                            }.getOrNull() else null
+                            Log.i("EncoreAudio", "AEC3 source=${input.audioSource} unprocessedSupported=$supported " +
+                                "channelMapping=$mapping primary=NS+AGC2 wake=AEC3")
+                        }
                         // Map the first frame using the recorder's frame clock.
                         // Without a plausible timestamp, anchor reads to their
                         // completion without adding scheduler jitter every block.
@@ -189,6 +203,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         diagnostics?.beforeAec(block, render, !plausible, captureChanged, !usable, musicInvalid)
                         if (!usable || musicInvalid || captureChanged) {
                             block.fill(0)
+                            primary.fill(0)
                             reset = true
                         } else {
                             if (reset || generation != renderGeneration) {
@@ -196,7 +211,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                                 diagnostics?.onReset()
                             }
                             reset = false
-                            aec.process(render, block)
+                            aec.process(render, block, primary)
                         }
                         generation = renderGeneration
                     }
@@ -205,13 +220,16 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         val sample = ((block[i].toInt() and 255) or (block[i + 1].toInt() shl 8)).toShort().toDouble()
                         energy += sample * sample
                     }
-                    diagnostics?.afterAec(energy)?.let { Log.i("EncoreAudio", it) }
+                    diagnostics?.afterAec(energy, primary)?.let { Log.i("EncoreAudio", it) }
                     val level = (sqrt(energy / (count / 2)) / 7000).toFloat().coerceIn(0f, 1f)
                     val waveform = List(64) { point ->
                         val at = (point * (count / 2) / 64) * 2
                         (((block[at].toInt() and 255) or (block[at + 1].toInt() shl 8)).toShort() / 10000f).coerceIn(-1f, 1f)
                     }
-                    if (recording && recorder === input) consume(block.copyOf(count))
+                    if (recording && recorder === input) {
+                        val wake = block.copyOf(count)
+                        consume(if (primary === block) wake else primary.copyOf(count), wake)
+                    }
                     synchronized(visualLock) {
                         if (recording && recorder === input) microphone = if (observedEpoch == visualEpoch && visualTurn != null)
                             MicrophoneFrame(observedAt, level, waveform)

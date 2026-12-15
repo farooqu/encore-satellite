@@ -18,7 +18,7 @@ func TestCancelDropsQueuedCaptureButRetainsStartAndControls(t *testing.T) {
 		}
 	}
 	for range 62 {
-		if err := q.Send(session.Command{Kind: "audio", Samples: []int16{17, -89}}); err != nil {
+		if err := q.Send(session.Command{Kind: "audio", Samples: []int16{17, -89}, AECSamples: []int16{1, 2}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,12 +42,13 @@ func TestCancelDropsQueuedCaptureButRetainsStartAndControls(t *testing.T) {
 func TestMonitorOffPurgesQueuedMonitorBeforeRearm(t *testing.T) {
 	q := outbox.New(func() error { return nil })
 	defer q.Close()
+	primary, aec := []int16{-200}, []int16{301}
 	for _, c := range []session.Command{
 		{Kind: "announced"},
-		{Kind: "monitor_audio", MonitorID: 1, Samples: []int16{100}},
+		{Kind: "monitor_audio", MonitorID: 1, Samples: []int16{100}, AECSamples: []int16{12}},
 		{Kind: "wake_report", MonitorID: 1},
 		{Kind: "monitor_off", MonitorID: 1},
-		{Kind: "monitor_audio", MonitorID: 2, Samples: []int16{-200}},
+		{Kind: "monitor_audio", MonitorID: 2, Samples: primary, AECSamples: aec},
 		{Kind: "wake_report", MonitorID: 2},
 		{Kind: "drained"},
 	} {
@@ -55,11 +56,16 @@ func TestMonitorOffPurgesQueuedMonitorBeforeRearm(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	clear(primary)
+	clear(aec)
 	var kinds []string
 	_ = q.Run(func(c session.Command) error {
 		kinds = append(kinds, c.Kind)
-		if c.Kind == "monitor_audio" && (c.MonitorID != 2 || !slices.Equal(c.Samples, []int16{-200})) {
-			t.Fatal("revoked monitor data reached writer", c)
+		if c.Kind == "monitor_audio" {
+			if c.MonitorID != 2 || !slices.Equal(c.Samples, []int16{-200}) || !slices.Equal(c.AECSamples, []int16{301}) {
+				t.Fatal("wrong monitor data reached writer", c)
+			}
+			primary, aec = c.Samples, c.AECSamples
 		}
 		if c.Kind == "wake_report" && c.MonitorID != 2 {
 			t.Fatal("revoked monitor report reached writer", c)
@@ -71,5 +77,8 @@ func TestMonitorOffPurgesQueuedMonitorBeforeRearm(t *testing.T) {
 	})
 	if !slices.Equal(kinds, []string{"announced", "monitor_audio", "wake_report", "drained"}) {
 		t.Fatal("monitor off lost unrelated commands", kinds)
+	}
+	if primary[0] != 0 || aec[0] != 0 {
+		t.Fatal("writer retained microphone samples")
 	}
 }

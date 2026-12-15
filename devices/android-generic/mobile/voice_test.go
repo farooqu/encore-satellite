@@ -91,9 +91,14 @@ func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 			t.Fatalf("monitor result = %v, err = %v", result, err)
 		}
 	}
+	for _, sizes := range [][2]int{{0, 0}, {1, 1}, {2, 0}, {4, 2}, {2, 4}, {2050, 2050}} {
+		if err := r.Capture(make([]byte, sizes[0]), make([]byte, sizes[1])); err == nil {
+			t.Fatalf("accepted invalid PCM sizes %v", sizes)
+		}
+	}
 	capture := func(pcm []byte) {
 		t.Helper()
-		if err := r.Capture(pcm); err != nil {
+		if err := r.Capture(pcm, pcm); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,8 +132,12 @@ func TestAndroidOffersAECMonitorOnlyAfterVisibleIndicator(t *testing.T) {
 	for i := range 6 {
 		pcm := make([]byte, 640)
 		pcm[0] = byte(43 + i)
-		capture(pcm)
-		if got := read(0x0C); !slices.Equal(got, pcm) {
+		aec := make([]byte, len(pcm))
+		aec[1] = byte(240 + i)
+		if err := r.Capture(pcm, aec); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(0x0C); !slices.Equal(got, aec) {
 			t.Fatal("AEC monitor did not send exactly the current PCM")
 		}
 		if got := read(0x0A); !slices.Equal(got, pcm) {

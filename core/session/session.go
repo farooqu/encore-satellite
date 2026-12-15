@@ -20,6 +20,7 @@ type Command struct {
 	Detection    wake.Detection
 	PreRollBytes int
 	Samples      []int16
+	AECSamples   []int16
 	Reason       string
 	MonitorID    uint64
 	Intercom     bool // monitor_audio belongs to an intercom request
@@ -347,17 +348,21 @@ func (e *Engine) CaptureForModels(frame audio.Frame) (modelInput bool, monitorID
 	e.lastSequence, e.lastTime, e.haveFrame = frame.Sequence, frame.CapturedAt, true
 	if id := e.state.MonitorID; id != 0 {
 		if e.monitorVisible {
-			err := e.send(Command{Kind: "monitor_audio", Samples: frame.Samples, MonitorID: id, Intercom: e.intercom})
+			cmd := Command{Kind: "monitor_audio", Samples: frame.Samples, MonitorID: id, Intercom: e.intercom}
+			if !e.intercom {
+				cmd.AECSamples = frame.AECSamples
+			}
+			err := e.send(cmd)
 			return err == nil && !e.intercom, id, err
 		}
 		return false, 0, nil
 	}
 	if e.inputOpen {
-		err := e.send(Command{Kind: "audio", Samples: frame.Samples})
+		err := e.send(Command{Kind: "audio", Samples: frame.Samples, AECSamples: frame.AECSamples})
 		return err == nil, 0, err
 	}
 	if !e.active && !e.discard {
-		e.pre.Add(frame.Samples)
+		e.pre.Add(frame)
 	}
 	return true, 0, nil
 }
@@ -458,7 +463,7 @@ func (e *Engine) Wake(detection wake.Detection) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.start(detection, e.pre.Snapshot())
+	return e.start(detection, &e.pre)
 }
 
 // WakeState scopes local model execution to its owning backend connection.
@@ -549,10 +554,10 @@ func (e *Engine) WakeFor(generation uint64, detection wake.Detection) error {
 	if e.announcing || e.state.Alert {
 		return ErrUnavailable
 	}
-	return e.start(detection, e.pre.Snapshot())
+	return e.start(detection, &e.pre)
 }
 
-func (e *Engine) start(detection wake.Detection, pre []int16) error {
+func (e *Engine) start(detection wake.Detection, ring *audio.PreRoll) error {
 	if e.state.Muted || e.cancelling || e.link == nil || e.active || e.outputOpen || e.discard || e.state.MonitorID != 0 {
 		return ErrUnavailable
 	}
@@ -574,6 +579,12 @@ func (e *Engine) start(detection wake.Detection, pre []int16) error {
 	e.inputOpen = true
 	e.runStarted = false
 	e.outputReceived = false
+	var pre, aec []int16
+	if ring != nil {
+		pre, aec = ring.Snapshot()
+		defer clear(pre)
+		defer clear(aec)
+	}
 	e.pre.Clear()
 	e.publishActivity() // Duck before the backend can begin capture or respond.
 	turn := e.turn
@@ -597,7 +608,11 @@ func (e *Engine) start(detection wake.Detection, pre []int16) error {
 	}
 	for len(pre) > 0 {
 		n := min(len(pre), audio.MaxSamples)
-		if err := e.send(Command{Kind: "audio", Samples: pre[:n]}); err != nil {
+		cmd := Command{Kind: "audio", Samples: pre[:n]}
+		if aec != nil {
+			cmd.AECSamples, aec = aec[:n], aec[n:]
+		}
+		if err := e.send(cmd); err != nil {
 			return err
 		}
 		pre = pre[n:]

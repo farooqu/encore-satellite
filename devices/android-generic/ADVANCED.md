@@ -159,9 +159,13 @@ two Gradle workers and a 3 GB Gradle heap.
 
 Voice capture prefers Android's `VOICE_COMMUNICATION` source with an enabled
 `AcousticEchoCanceler` attached to that recorder's session. If that source or
-effect cannot start, Encore opens a `VOICE_RECOGNITION` recorder and uses its
-existing WebRTC AEC3 path instead. It does not run AEC3 over the platform AEC
-stream or fall back to unprocessed capture. The APK still packages the
+effect cannot start, or the Dev override selects AEC3, Encore requests
+`UNPROCESSED` and retries with `VOICE_RECOGNITION` if opening fails. Android
+can accept the request without bypassing firmware processing. During Sendspin
+playback on a Portal running dev.94, `VOICE_RECOGNITION` delivered all zeros
+in 7,316 of 7,800 blocks before AEC3. Requesting a direct input gives AEC3
+a chance to process speech the previous route suppressed. Encore never sends
+raw recorder data on either software path. The APK packages the
 checksum-pinned freedesktop WebRTC Audio Processing 1.3 JNI library for both ARM
 ABIs, with Abseil pinned by the upstream Meson wrap, and its dependency notices.
 Neither path requires OS changes, root, playback-capture permission, or a
@@ -209,19 +213,27 @@ clean near-end input level; with overlapping broadband noise it was about 20 dB
 below. These are fixture measurements, not evidence that the device recognizes
 spoken Stop under overlap.
 
-Local ordinary wake (idle), spoken Stop (armed for response playback,
-announcements and alerts), and active/follow-up call input share the one capture
-path through the Incubator adapter. Android advertises `aec`, `monitor_aec`, and
-`intercom`. Like Biscuit, it sends the same cleaned PCM on both call routes
-with zero relative lead and matching pre-roll. The AEC monitor route supplies
-current PCM for voice enrollment and Teach Wake Word; Live Monitor also reports
-wake scores for active mixednet models without answering. Intercom uses only
-the primary monitor route while also playing incoming speech.
+Like [Voice PE at `ecfad0e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/ecfad0eea7d46bb56a7b649148a8bf777313be49/devices/voice-pe.yaml#L8-L13),
+the software path uses the echo-cancelled tap for wake and Stop and provides a
+separate primary tap for commands. One recorder feeds AEC3. Only the primary
+tap adds WebRTC noise suppression and adaptive digital gain (AGC2). Android
+delays the wake tap by the noise suppressor's 96-sample overlap (6 ms) so both
+pre-rolls end together and `aec_lead_samples` is zero. Copying Voice PE's XMOS
+lead would misalign verification and transcription. When platform AEC is active,
+both routes still carry the same platform-processed samples.
+
+Incubator receives both taps for calls and Live Monitor. The AEC monitor tap
+supplies enrollment and Teach Wake Word. Intercom receives only primary audio.
+In Dev builds, check `adb logcat -s EncoreAudio` for the requested source
+(`9` unprocessed, `6` voice recognition), Android support and reported channel
+mapping (`1` direct, `2` processed). Compare one-second `inDbfs`, `outDbfs`
+(wake), `primaryDbfs` and their zero-block counts in quiet, during music and
+after pausing. Check `musicFault` and `silenced` separately from `inZero`.
+Verify both pre-rolls include the same wake and live audio keeps the first word of the command.
+Diagnostics log levels and counts, never PCM.
 
 [Voice PE at `8ba314e`](https://github.com/OHF-Voice/firmware-voice-incubator/blob/8ba314e68ff4a23b5c08b78fa21926104bbabba2/PROTOCOL.md#monitoring-and-the-intercom)
-uses distinct XMOS taps and shows a recording ring. Android uses one processed
-capture stream because it does not need a separate hardware tap to provide the
-AEC wire routes. It uses a foreground screen indicator instead of the ring
+shows a recording ring. Android uses a foreground screen indicator instead of the ring
 because it cannot provide a persistent local recording cue while hidden.
 For an admitted request, the screen shows the visible mic edge band without
 requiring a local tap. Android confirms the exact request only after

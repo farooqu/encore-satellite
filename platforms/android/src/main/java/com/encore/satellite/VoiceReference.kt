@@ -173,13 +173,13 @@ internal class VoiceAec : AutoCloseable {
     }
 
     fun reset() = check(reset(handle)) { "AEC3 could not reset" }
-    fun process(render: ByteArray, capture: ByteArray) =
-        check(process(handle, render, capture)) { "AEC3 processing failed" }
+    fun process(render: ByteArray, capture: ByteArray, primary: ByteArray) =
+        check(process(handle, render, capture, primary)) { "Voice processing failed" }
 
     override fun close() = destroy(handle)
 
     private external fun create(): Long
     private external fun reset(handle: Long): Boolean
-    private external fun process(handle: Long, render: ByteArray, capture: ByteArray): Boolean
+    private external fun process(handle: Long, render: ByteArray, capture: ByteArray, primary: ByteArray): Boolean
     private external fun destroy(handle: Long)
 }

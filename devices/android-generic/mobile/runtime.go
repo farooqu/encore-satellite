@@ -133,7 +133,7 @@ func OpenWithBluetoothDefault(directory string, output Audio, supported bool) (*
 	r.engine.SetMuted(r.config.Muted)
 	r.announcements = announcements.New(r.engine)
 	r.microphone = sensors.NewMicrophone(r.config.Muted)
-	// The Android host supplies one echo-cancelled stream to both wire routes.
+	// The Android host aligns primary and AEC before capture.
 	// Monitoring and intercom still require the foreground recording indicator.
 	r.voice = &incubator.Server{
 		Engine: r.engine, Name: r.Name(), MAC: r.config.MAC, Version: "0.1.0-android", EnableModels: true,
@@ -401,8 +401,8 @@ func (r *Runtime) Close() {
 	}
 }
 
-func (r *Runtime) Capture(pcm []byte) error {
-	if len(pcm) == 0 || len(pcm)%2 != 0 || len(pcm) > audio.MaxSamples*2 {
+func (r *Runtime) Capture(primary, aec []byte) error {
+	if len(primary) == 0 || len(primary)%2 != 0 || len(primary) > audio.MaxSamples*2 || len(aec) != len(primary) {
 		return errors.New("invalid PCM block")
 	}
 	r.mu.Lock()
@@ -413,13 +413,17 @@ func (r *Runtime) Capture(pcm []byte) error {
 	}
 	r.captureMu.Lock()
 	defer r.captureMu.Unlock()
-	samples := make([]int16, len(pcm)/2)
-	for i := range samples {
-		samples[i] = int16(binary.LittleEndian.Uint16(pcm[2*i:]))
+	f := audio.Frame{Sequence: r.sequence, CapturedAt: time.Duration(r.samples) * time.Second / audio.SampleRate}
+	f.Samples = make([]int16, len(primary)/2)
+	f.AECSamples = make([]int16, len(aec)/2)
+	defer clear(f.Samples)
+	defer clear(f.AECSamples)
+	for i := range f.Samples {
+		f.Samples[i] = int16(binary.LittleEndian.Uint16(primary[2*i:]))
+		f.AECSamples[i] = int16(binary.LittleEndian.Uint16(aec[2*i:]))
 	}
-	f := audio.Frame{Samples: samples, Sequence: r.sequence, CapturedAt: time.Duration(r.samples) * time.Second / audio.SampleRate}
 	r.sequence++
-	r.samples += int64(len(samples))
+	r.samples += int64(len(f.Samples))
 	return r.voice.Capture(f)
 }
 

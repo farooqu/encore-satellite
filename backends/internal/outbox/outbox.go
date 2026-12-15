@@ -42,6 +42,7 @@ func (q *Queue) Send(c session.Command) error {
 				if (c.Kind == "cancel" && queued.Kind == "audio") ||
 					(c.Kind == "monitor_off" && (queued.Kind == "monitor_audio" || queued.Kind == "wake_report")) {
 					clear(queued.Samples)
+					clear(queued.AECSamples)
 				} else {
 					pending = append(pending, queued)
 				}
@@ -57,6 +58,7 @@ func (q *Queue) Send(c session.Command) error {
 		}
 	}
 	c.Samples = slices.Clone(c.Samples)
+	c.AECSamples = slices.Clone(c.AECSamples)
 	select {
 	case q.commands <- c:
 		select {
@@ -65,6 +67,8 @@ func (q *Queue) Send(c session.Command) error {
 		}
 		return nil
 	default:
+		clear(c.Samples)
+		clear(c.AECSamples)
 		return errors.New("backend: bounded capture queue full")
 	}
 }
@@ -81,6 +85,7 @@ func (q *Queue) Close() error {
 		select {
 		case queued := <-q.commands:
 			clear(queued.Samples)
+			clear(queued.AECSamples)
 		default:
 			return q.close()
 		}
@@ -95,11 +100,13 @@ func (q *Queue) Run(send func(session.Command) error) error {
 		select {
 		case c := <-q.commands:
 			q.mu.Unlock()
-			if err := q.ctx.Err(); err != nil {
-				clear(c.Samples)
-				return err
+			err := q.ctx.Err()
+			if err == nil {
+				err = send(c)
 			}
-			if err := send(c); err != nil {
+			clear(c.Samples)
+			clear(c.AECSamples)
+			if err != nil {
 				return err
 			}
 		default:

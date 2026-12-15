@@ -246,7 +246,7 @@ class EncoreService : Service() {
     private fun startMicrophone() {
         if (mutable.value.esphome != "paired") return
         check(microphoneForeground) { "Start the microphone from the app first" }
-        audio.startCapture({ runtime?.capture(it) }, {
+        audio.startCapture({ primary, aec -> runtime?.capture(primary, aec) }, {
             scope.launch { setMuted(true); problem("Microphone unavailable. Check permission and privacy controls before unmuting.") }
         }, forceAec3 = mutable.value.forceAec3)
         mutable.value = mutable.value.copy(microphoneReady = true, usingAndroidAec = audio.usingAndroidAec)

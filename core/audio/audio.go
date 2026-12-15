@@ -1,5 +1,4 @@
-// Package audio defines the initial single-stream PCM contract. It does not
-// claim AEC, reference alignment or a particular OS audio route.
+// Package audio defines the host PCM contract.
 package audio
 
 import (
@@ -20,6 +19,7 @@ const (
 // A privacy pause that has already fenced all capture is not a discontinuity.
 type Frame struct {
 	Samples       []int16
+	AECSamples    []int16 // Optional, sample-aligned with Samples on the same clock.
 	Sequence      uint64
 	CapturedAt    time.Duration
 	Discontinuity bool
@@ -28,6 +28,9 @@ type Frame struct {
 func (f Frame) Validate() error {
 	if len(f.Samples) == 0 || len(f.Samples) > MaxSamples || f.CapturedAt < 0 {
 		return errors.New("audio: expected 1..1024 mono PCM16 samples and nonnegative capture time")
+	}
+	if f.AECSamples != nil && len(f.AECSamples) != len(f.Samples) {
+		return errors.New("audio: AEC length must match primary capture")
 	}
 	return nil
 }
@@ -64,15 +67,27 @@ var (
 	ErrPlaybackInterrupted = errors.New("audio: playback interrupted")
 )
 
-// PreRoll is a bounded mono ring, owned by a single session lock.
+// PreRoll shares one ring cursor across both capture paths.
 type PreRoll struct {
 	samples [PreRollSamples]int16
+	aec     *[PreRollSamples]int16
 	n, next int
 }
 
-func (p *PreRoll) Add(samples []int16) {
-	for _, s := range samples {
+// Add accepts a validated frame. Single-path blocks double as AEC if mixed
+// with paired blocks, without a second ring for single-path hosts.
+func (p *PreRoll) Add(f Frame) {
+	if f.AECSamples != nil && p.aec == nil {
+		p.aec = new(p.samples)
+	}
+	for i, s := range f.Samples {
 		p.samples[p.next] = s
+		if p.aec != nil {
+			if f.AECSamples != nil {
+				s = f.AECSamples[i]
+			}
+			p.aec[p.next] = s
+		}
 		p.next = (p.next + 1) % PreRollSamples
 		if p.n < PreRollSamples {
 			p.n++
@@ -80,13 +95,25 @@ func (p *PreRoll) Add(samples []int16) {
 	}
 }
 
-func (p *PreRoll) Snapshot() []int16 {
-	out := make([]int16, p.n)
-	start := (p.next - p.n + PreRollSamples) % PreRollSamples
-	for i := range out {
-		out[i] = p.samples[(start+i)%PreRollSamples]
+func (p *PreRoll) Snapshot() (primary, aec []int16) {
+	primary = make([]int16, p.n)
+	if p.aec != nil {
+		aec = make([]int16, p.n)
 	}
-	return out
+	start := (p.next - p.n + PreRollSamples) % PreRollSamples
+	for i := range primary {
+		idx := (start + i) % PreRollSamples
+		primary[i] = p.samples[idx]
+		if aec != nil {
+			aec[i] = p.aec[idx]
+		}
+	}
+	return primary, aec
 }
 
-func (p *PreRoll) Clear() { *p = PreRoll{} }
+func (p *PreRoll) Clear() {
+	if p.aec != nil {
+		clear(p.aec[:])
+	}
+	*p = PreRoll{}
+}

@@ -374,7 +374,7 @@ func TestNativeIntercomSeparatesCuesAndRelay(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.ConfirmMonitor(st.MonitorID)
-			if err := s.Capture(audio.Frame{Samples: []int16{-513}, Sequence: 1, CapturedAt: time.Millisecond}); err != nil {
+			if err := s.Capture(audio.Frame{Samples: []int16{-513}, AECSamples: []int16{1234}, Sequence: 1, CapturedAt: time.Millisecond}); err != nil {
 				t.Fatal(err)
 			}
 			if got := receive(t, c, 0x0A); !slices.Equal(got, []byte{255, 253}) {
@@ -493,7 +493,10 @@ func TestNativeCallAECAdvertisesAndPairsCapture(t *testing.T) {
 	if hello["aec"] != true || hello["aec_lead_samples"] != float64(0) || hello["monitor_aec"] == true || hello["monitor"] != false || hello["intercom"] != false {
 		t.Fatal(hello)
 	}
-	if err := s.Capture(audio.Frame{Samples: []int16{-513, 1000, 5}}); err != nil {
+	if err := s.Capture(audio.Frame{Samples: []int16{1}, AECSamples: []int16{2, 3}}); err == nil {
+		t.Fatal("accepted unaligned capture")
+	}
+	if err := s.Capture(audio.Frame{Samples: []int16{-513, 1000, 5}, AECSamples: []int16{1, -1, 513}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Wake(wake.Detection{Word: "nabu"}); err != nil {
@@ -503,18 +506,20 @@ func TestNativeCallAECAdvertisesAndPairsCapture(t *testing.T) {
 	if call["preroll_bytes"] != float64(6) || call["aec_preroll_bytes"] != float64(6) {
 		t.Fatal(call)
 	}
-	for _, kind := range []byte{0x08, 0x03} {
-		if got := receive(t, c, kind); !slices.Equal(got, []byte{255, 253, 232, 3, 5, 0}) {
-			t.Fatalf("pre-roll on %#x: %v", kind, got)
-		}
+	if got := receive(t, c, 0x08); !slices.Equal(got, []byte{1, 0, 255, 255, 1, 2}) {
+		t.Fatalf("AEC pre-roll: %v", got)
 	}
-	if err := s.Capture(audio.Frame{Samples: []int16{32767, -32768}, Sequence: 1, CapturedAt: time.Millisecond}); err != nil {
+	if got := receive(t, c, 0x03); !slices.Equal(got, []byte{255, 253, 232, 3, 5, 0}) {
+		t.Fatalf("primary pre-roll: %v", got)
+	}
+	if err := s.Capture(audio.Frame{Samples: []int16{32767, -32768}, AECSamples: []int16{-2, 7}, Sequence: 1, CapturedAt: time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []byte{0x08, 0x03} {
-		if got := receive(t, c, kind); !slices.Equal(got, []byte{255, 127, 0, 128}) {
-			t.Fatalf("live PCM on %#x: %v", kind, got)
-		}
+	if got := receive(t, c, 0x08); !slices.Equal(got, []byte{254, 255, 7, 0}) {
+		t.Fatalf("live AEC PCM: %v", got)
+	}
+	if got := receive(t, c, 0x03); !slices.Equal(got, []byte{255, 127, 0, 128}) {
+		t.Fatalf("live primary PCM: %v", got)
 	}
 
 	send(t, c, 0x12, []byte(`{"type":"listening"}`))

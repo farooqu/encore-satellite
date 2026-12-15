@@ -28,6 +28,7 @@ func (l *link) Send(c session.Command) error {
 		return errors.New("queue full")
 	}
 	c.Samples = slices.Clone(c.Samples)
+	c.AECSamples = slices.Clone(c.AECSamples)
 	l.commands = append(l.commands, c)
 	return nil
 }
@@ -328,13 +329,16 @@ func TestWakeRetainsEvidenceAndBoundedPreRoll(t *testing.T) {
 	e, l, _, _ := fixture(t)
 	for i := range 34 {
 		block := make([]int16, 1000)
+		aec := make([]int16, len(block))
 		for j := range block {
 			block[j] = int16(i*1000 + j)
+			aec[j] = ^block[j]
 		}
-		if err := e.Capture(audio.Frame{Samples: block, Sequence: uint64(i), CapturedAt: time.Duration(i) * time.Second / 16}); err != nil {
+		if err := e.Capture(audio.Frame{Samples: block, AECSamples: aec, Sequence: uint64(i), CapturedAt: time.Duration(i) * time.Second / 16}); err != nil {
 			t.Fatal(err)
 		}
 		clear(block) // Host is allowed to reuse its capture memory.
+		clear(aec)
 	}
 	d := wake.Detection{Word: "model-id", Probability: 178, MaxProbability: 219, Cutoff: 163}
 	if err := e.Wake(d); err != nil {
@@ -347,6 +351,14 @@ func TestWakeRetainsEvidenceAndBoundedPreRoll(t *testing.T) {
 	for _, c := range l.commands[1:] {
 		if len(c.Samples) > audio.MaxSamples {
 			t.Fatal("oversize frame")
+		}
+		if len(c.AECSamples) != len(c.Samples) {
+			t.Fatal("mismatched pre-roll lengths")
+		}
+		for i, sample := range c.Samples {
+			if c.AECSamples[i] != ^sample {
+				t.Fatal("misaligned AEC pre-roll")
+			}
 		}
 		pcm = append(pcm, c.Samples...)
 	}

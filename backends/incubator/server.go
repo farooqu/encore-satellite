@@ -29,8 +29,7 @@ type Server struct {
 	// EnableModels requires the host to deliver privacy-gated audio via Capture.
 	// Without it HELLO makes no model-execution claim (e.g. manual-only labs).
 	EnableModels bool
-	// CallAEC requires the host's Capture stream to come from its AEC path.
-	// Both call routes use those same samples.
+	// CallAEC requires an aligned AEC tap or an echo-cancelled primary stream.
 	CallAEC bool
 	// Monitor enables primary Live Monitor. Hosts must confirm the local
 	// recording indicator via Engine.ConfirmMonitor before any capture is sent.
@@ -233,7 +232,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		hello["monitor_result"] = true
 	}
 	if s.CallAEC {
-		hello["aec_lead_samples"] = 0 // one capture path, no relative pipeline delay
+		hello["aec_lead_samples"] = 0 // The host aligns capture paths.
 	}
 	if models != nil {
 		hello["wake_format"], hello["model_slots"] = "mixednet", modelSlots
@@ -248,7 +247,6 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		defer close(done)
 		_ = l.Run(func(c session.Command) error {
 			if c.Kind == "monitor_audio" || c.Kind == "wake_report" {
-				defer clear(c.Samples)
 				l.monitorMu.Lock()
 				if c.MonitorID <= l.revoked {
 					l.monitorMu.Unlock()
@@ -272,27 +270,29 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 				}
 				return send(0x02, map[string]any{"wake_word": c.Detection.Word, "preroll_bytes": c.PreRollBytes, "aec_preroll_bytes": aecPreRoll, "probability": c.Detection.Probability, "max_probability": c.Detection.MaxProbability, "cutoff": c.Detection.Cutoff})
 			case "audio", "monitor_audio":
-				b := make([]byte, len(c.Samples)*2)
-				for i, v := range c.Samples {
-					binary.LittleEndian.PutUint16(b[i*2:], uint16(v))
-				}
+				primaryKind, aecKind, paired := byte(0x03), byte(0x08), s.CallAEC
 				if c.Kind == "monitor_audio" {
-					defer clear(b)
-					if monitorAEC && !c.Intercom {
-						if err := write(0x0C, b); err != nil {
-							return err
-						}
-					}
-					return write(0x0A, b)
+					primaryKind, aecKind, paired = 0x0A, 0x0C, monitorAEC && !c.Intercom
 				}
-				if s.CallAEC {
+				b := make([]byte, len(c.Samples)*2)
+				defer clear(b)
+				writePCM := func(kind byte, samples []int16) error {
+					for i, v := range samples {
+						binary.LittleEndian.PutUint16(b[i*2:], uint16(v))
+					}
+					return write(kind, b)
+				}
+				if paired {
+					if c.AECSamples == nil {
+						c.AECSamples = c.Samples
+					}
 					// Supply the aligned AEC tap before the primary frame can
 					// advance the peer's wake verifier or endpointer.
-					if err := write(0x08, b); err != nil {
+					if err := writePCM(aecKind, c.AECSamples); err != nil {
 						return err
 					}
 				}
-				return write(0x03, b)
+				return writePCM(primaryKind, c.Samples)
 			case "cancel":
 				// Flush cancellation before retiring this voice generation.
 				// AUDIO_OUT_END cannot distinguish the ACK from an old stream.

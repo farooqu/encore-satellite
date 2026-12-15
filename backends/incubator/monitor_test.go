@@ -14,6 +14,26 @@ import (
 	"github.com/farooqu/encore-satellite/core/wake"
 )
 
+func TestModelQueueCopiesOnlyDetectionPath(t *testing.T) {
+	m := modelSession{frames: make(chan modelFrame, 2)}
+	f := audio.Frame{Samples: []int16{123}, AECSamples: []int16{-456}}
+	m.feed(f, 0)
+	clear(f.AECSamples)
+	f.AECSamples = nil
+	m.feed(f, 1)
+	clear(f.Samples)
+	for i, want := range []int16{-456, 123} {
+		select {
+		case got := <-m.frames:
+			if got.monitorID != uint64(i) || got.AECSamples != nil || len(got.Samples) != 1 || got.Samples[0] != want {
+				t.Fatalf("model input = %+v, want only %d", got, want)
+			}
+		default:
+			t.Fatal("missing model input")
+		}
+	}
+}
+
 type observedMonitorConn struct {
 	net.Conn
 	kind         byte

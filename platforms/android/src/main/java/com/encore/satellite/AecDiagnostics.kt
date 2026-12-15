@@ -9,8 +9,10 @@ internal class AecDiagnostics {
     private var input = 0.0
     private var reference = 0.0
     private var output = 0.0
+    private var primary = 0.0
     private var inputZero = 0
     private var outputZero = 0
+    private var primaryZero = 0
     private var fallback = 0
     private var captureFault = 0
     private var voiceFault = 0
@@ -33,19 +35,25 @@ internal class AecDiagnostics {
 
     fun onReset() { resets++ }
 
-    fun afterAec(energy: Double): String? {
-        output += energy
-        if (energy == 0.0) outputZero++
+    fun afterAec(wakeEnergy: Double, speech: ByteArray): String? {
+        output += wakeEnergy
+        if (wakeEnergy == 0.0) outputZero++
+        val speechEnergy = energy(speech)
+        primary += speechEnergy
+        if (speechEnergy == 0.0) primaryZero++
         if (++blocks < 100) return null
         val summary = "AEC3 blocks=$blocks inDbfs=${dbfs(input)} refDbfs=${dbfs(reference)} outDbfs=${dbfs(output)} " +
+            "primaryDbfs=${dbfs(primary)} primaryZero=$primaryZero " +
             "inZero=$inputZero outZero=$outputZero fallback=$fallback captureFault=$captureFault " +
             "voiceFault=$voiceFault musicFault=$musicFault silenced=$silenced resets=$resets"
         blocks = 0
         input = 0.0
         reference = 0.0
         output = 0.0
+        primary = 0.0
         inputZero = 0
         outputZero = 0
+        primaryZero = 0
         fallback = 0
         captureFault = 0
         voiceFault = 0

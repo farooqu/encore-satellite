@@ -200,6 +200,9 @@ func (m *modelSession) feed(frame audio.Frame, monitorID uint64) {
 	// No registry lock and no inference under the host's privacy gate. Dropped
 	// blocks create sequence gaps; the worker resets all streaming history at
 	// the next block, never feeding noncontiguous audio as continuous speech.
+	if frame.AECSamples != nil {
+		frame.Samples, frame.AECSamples = frame.AECSamples, nil
+	}
 	frame.Samples = slices.Clone(frame.Samples)
 	select {
 	case <-m.done:

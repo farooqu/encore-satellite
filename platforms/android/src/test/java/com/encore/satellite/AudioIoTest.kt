@@ -105,7 +105,7 @@ class AudioIoTest {
         }
         val audio = AudioIo(application)
         try {
-            audio.startCapture({ fail("Capture delivered PCM without AEC3") }, { failure.countDown() })
+            audio.startCapture({ _, _ -> fail("Capture delivered PCM without AEC3") }, { failure.countDown() })
             assertTrue("Missing native library did not fail capture", failure.await(3, TimeUnit.SECONDS))
             assertFalse("Default capture attempted a raw read", read.get())
             assertFalse(audio.captureReady)
@@ -142,7 +142,10 @@ class AudioIoTest {
         ShadowSystemClock.advanceBy(Duration.ofMillis(1))
         try {
             assertFalse(audio.captureReady)
-            audio.startCapture({ consumed.offer(it) }, { failed.set(true) })
+            audio.startCapture({ primary, aec ->
+                assertArrayEquals(primary, aec)
+                consumed.offer(primary)
+            }, { failed.set(true) })
             nextRead()
             blocks.offer(block(8000)); nextRead()
             assertTrue("Delivered PCM did not establish capture health: ${audio.captureProblem}", audio.captureReady)
