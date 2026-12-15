@@ -134,6 +134,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
             var aec: VoiceAec? = null
             try {
                 if (effect == null && reference != null) aec = VoiceAec()
+                val diagnostics = if (BuildConfig.DEV_AEC_SETTINGS && aec != null) AecDiagnostics() else null
                 val block = ByteArray(if (aec != null) AEC_BLOCK_BYTES else 640)
                 val render = ByteArray(AEC_BLOCK_BYTES)
                 val captureTimestamp = AudioTimestamp()
@@ -166,8 +167,9 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         val measured = if (input.getTimestamp(captureTimestamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS)
                             captureTimestamp.nanoTime + (framesRead - captureTimestamp.framePosition) * VOICE_FRAME_NS
                         else Long.MIN_VALUE
+                        val plausible = measured in (readAnchor - 150_000_000L)..readAnchor
                         val start = when {
-                            measured in (readAnchor - 150_000_000L)..readAnchor -> measured
+                            plausible -> measured
                             lastRead != 0L && expected in (readAnchor - 20_000_000L)..readAnchor -> expected
                             else -> readAnchor
                         }
@@ -183,11 +185,16 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         }
                         val extraReference = mixOutputReference?.invoke(start, render)
                         val renderGeneration = currentGeneration + (extraReference?.second ?: 0L)
-                        if (!usable || extraReference?.first == false || captureChanged) {
+                        val musicInvalid = extraReference?.first == false
+                        diagnostics?.beforeAec(block, render, !plausible, captureChanged, !usable, musicInvalid)
+                        if (!usable || musicInvalid || captureChanged) {
                             block.fill(0)
                             reset = true
                         } else {
-                            if (reset || generation != renderGeneration) aec.reset()
+                            if (reset || generation != renderGeneration) {
+                                aec.reset()
+                                diagnostics?.onReset()
+                            }
                             reset = false
                             aec.process(render, block)
                         }
@@ -198,6 +205,7 @@ class AudioIo internal constructor(private val context: Context, voiceAec: Boole
                         val sample = ((block[i].toInt() and 255) or (block[i + 1].toInt() shl 8)).toShort().toDouble()
                         energy += sample * sample
                     }
+                    diagnostics?.afterAec(energy)?.let { Log.i("EncoreAudio", it) }
                     val level = (sqrt(energy / (count / 2)) / 7000).toFloat().coerceIn(0f, 1f)
                     val waveform = List(64) { point ->
                         val at = (point * (count / 2) / 64) * 2
