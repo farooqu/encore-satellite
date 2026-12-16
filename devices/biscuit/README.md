@@ -448,8 +448,13 @@ with one `ssh-ed25519` **public** key in `public_key`. The response gives the
 address and host public key/fingerprint. Verify the host fingerprint against
 that response on first connect, then run `ssh -T diagnostics@<address> diagnose`
 with your matching private key. This returns a snapshot taken when the window
-opened: kernel release, boot slot, installed version, sensor binding and matching
-kernel probe lines. There is no general shell, file transfer or forwarding.
+opened: kernel release and build, boot ID, Encore slot and installed version,
+and any bindings at the two light sensor addresses (`0x29` and `0x39`). It
+includes matching probe lines from the current kernel log and retained previous
+system log, if available. The report hashes the live kernel notes and device
+tree for comparison. These are not hashes of the packaged boot image, and the
+bootloader can change the live tree. The snapshot does not read sensor registers
+or trigger a probe. There is no general shell, file transfer or forwarding.
 
 The unprivileged worker listens for at most 15 minutes. `debug_ssh_close`, an app
 restart or a reboot closes the listener and disconnects clients. Each window

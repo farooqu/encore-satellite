@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -105,7 +106,15 @@ func startDebugSSH(ctx context.Context, key ssh.PublicKey) (chan struct{}, map[s
 	if err != nil {
 		return nil, nil, errors.New("debug SSH host key unavailable")
 	}
-	report := debugSnapshot()
+	log := make([]byte, 256<<10)
+	// SYSLOG_ACTION_READ_ALL snapshots the kernel ring without consuming it.
+	n, err := unix.Klogctl(3, log)
+	if err != nil {
+		log = nil
+	} else {
+		log = log[:n]
+	}
+	report := debugSnapshot("/", log)
 	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: 22})
 	if err != nil {
 		return nil, nil, errors.New("could not open debug SSH listener")
@@ -172,43 +181,85 @@ func debugHostSeed() ([]byte, error) {
 	return seed, nil
 }
 
-var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|\b[0-9]+-0039\b`)
+var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|tsl258[34x]|\b[0-9]+-00(?:29|39)\b`)
 
-func debugSnapshot() string {
+func debugSnapshot(root string, kernelLog []byte) string {
 	var b strings.Builder
-	for _, path := range []string{"/proc/sys/kernel/osrelease", "/run/encore/slot", "/etc/encore-display-version"} {
-		data, err := os.ReadFile(path)
+	for _, path := range []string{"/proc/sys/kernel/osrelease", "/proc/version", "/proc/sys/kernel/random/boot_id", "/run/encore/slot", "/etc/encore-display-version"} {
+		data, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			data = []byte("unavailable")
 		}
 		fmt.Fprintf(&b, "%s: %s\n", path, strings.TrimSpace(string(data)))
 	}
-	devices, _ := filepath.Glob("/sys/bus/i2c/devices/*-0039")
-	for _, device := range devices {
-		driver, _ := os.Readlink(filepath.Join(device, "driver"))
-		_, err := os.Stat(filepath.Join(device, "als_measurement"))
-		fmt.Fprintf(&b, "%s driver=%q als_measurement=%t\n", filepath.Base(device), driver, err == nil)
+	for _, path := range []string{"/sys/kernel/notes", "/sys/firmware/fdt"} {
+		data, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil || len(data) == 0 {
+			fmt.Fprintf(&b, "%s sha256: unavailable\n", path)
+		} else {
+			fmt.Fprintf(&b, "%s sha256: %x\n", path, sha256.Sum256(data))
+		}
 	}
-	if len(devices) == 0 {
-		b.WriteString("no I2C device at address 0x39\n")
+	for _, address := range []string{"29", "39"} {
+		devices, _ := filepath.Glob(filepath.Join(root, "/sys/bus/i2c/devices/*-00"+address))
+		if len(devices) == 0 {
+			fmt.Fprintf(&b, "no I2C device at address 0x%s\n", address)
+		}
+		for _, device := range devices {
+			driver, _ := os.Readlink(filepath.Join(device, "driver"))
+			fmt.Fprintf(&b, "%s driver=%q", filepath.Base(device), driver)
+			if address == "39" {
+				_, err := os.Stat(filepath.Join(device, "als_measurement"))
+				fmt.Fprintf(&b, " als_measurement=%t", err == nil)
+			}
+			b.WriteByte('\n')
+		}
 	}
-	log := make([]byte, 256<<10)
-	// SYSLOG_ACTION_READ_ALL snapshots the kernel ring without consuming it.
-	n, err := unix.Klogctl(3, log)
-	if err != nil {
+	b.WriteString("current kernel probe log:\n")
+	if kernelLog == nil {
 		b.WriteString("kernel log unavailable\n")
 	} else {
-		var matches []string
-		for _, line := range strings.Split(string(log[:n]), "\n") {
-			if len(line) <= 512 && debugProbeLine.MatchString(line) {
-				matches = append(matches, line)
-			}
+		writeDebugProbeLines(&b, kernelLog)
+	}
+	previous := filepath.Join(root, "/data/encore/diagnostics/system/previous")
+	b.WriteString("retained previous system probe log:\n")
+	if id, err := os.ReadFile(filepath.Join(previous, "boot-id")); err == nil {
+		fmt.Fprintf(&b, "boot-id: %s\n", strings.TrimSpace(string(id)))
+	}
+	var priorLog []byte
+	for _, name := range []string{"log.1", "log"} {
+		file, err := os.Open(filepath.Join(previous, name))
+		if err != nil {
+			continue
 		}
-		for _, line := range matches[max(0, len(matches)-40):] {
-			fmt.Fprintln(&b, line)
+		data, err := io.ReadAll(io.LimitReader(file, 64<<10))
+		file.Close()
+		if err == nil {
+			priorLog = append(priorLog, data...)
+			priorLog = append(priorLog, '\n')
 		}
 	}
+	if priorLog == nil {
+		b.WriteString("previous system log unavailable\n")
+	} else {
+		writeDebugProbeLines(&b, priorLog)
+	}
 	return b.String()
+}
+
+func writeDebugProbeLines(b *strings.Builder, log []byte) {
+	var matches []string
+	for line := range strings.SplitSeq(string(log), "\n") {
+		if len(line) <= 512 && debugProbeLine.MatchString(line) {
+			matches = append(matches, line)
+		}
+	}
+	if len(matches) == 0 {
+		b.WriteString("no matching probe lines\n")
+	}
+	for _, line := range matches[max(0, len(matches)-40):] {
+		fmt.Fprintln(b, line)
+	}
 }
 
 // RunDebugSSHWorker runs only in the child started by the paired API. The

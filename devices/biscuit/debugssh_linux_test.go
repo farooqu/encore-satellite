@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -37,11 +39,48 @@ func TestDebugSSHOnlyAcceptsPinnedKeyAndDiagnostics(t *testing.T) {
 			t.Fatal("accepted a key list, key options, or missing key")
 		}
 	}
+	root := t.TempDir()
+	for path, value := range map[string]string{
+		"sys/kernel/notes":                                "abc",
+		"sys/bus/i2c/devices/2-0039/name":                 "tsl2540\n",
+		"data/encore/diagnostics/system/previous/boot-id": "older-boot\n",
+		"data/encore/diagnostics/system/previous/log":     "tsl2540 2-0039: Probe failed.\nother retained line\n",
+	} {
+		path := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alt := filepath.Join(root, "sys/bus/i2c/devices/8-0029")
+	if err := os.Mkdir(alt, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../drivers/tsl258x", filepath.Join(alt, "driver")); err != nil {
+		t.Fatal(err)
+	}
+	result := debugSnapshot(root, []byte("other current line\ntsl258x 8-0029: Light sensor found, tsl2584tsv.\n"))
+	for _, want := range []string{
+		`8-0029 driver="../../drivers/tsl258x"`,
+		`2-0039 driver="" als_measurement=false`,
+		"/sys/kernel/notes sha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+		"/sys/firmware/fdt sha256: unavailable",
+		"current kernel probe log:\ntsl258x 8-0029: Light sensor found, tsl2584tsv.",
+		"retained previous system probe log:\nboot-id: older-boot\ntsl2540 2-0039: Probe failed.",
+	} {
+		if !strings.Contains(result, want) {
+			t.Errorf("diagnose missing %q in:\n%s", want, result)
+		}
+	}
+	if strings.Contains(result, "other ") {
+		t.Errorf("diagnose included unrelated logs:\n%s", result)
+	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	const result = "1-0039 driver=\"\" als_measurement=false\n"
 	done := make(chan error, 1)
 	go func() { done <- serveDebugSSH(l, host, key, result) }()
 	t.Cleanup(func() { l.Close(); <-done })
