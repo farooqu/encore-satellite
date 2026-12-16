@@ -114,7 +114,7 @@ func startDebugSSH(ctx context.Context, key ssh.PublicKey) (chan struct{}, map[s
 	} else {
 		log = log[:n]
 	}
-	report := debugSnapshot("/", log)
+	report := debugSnapshot(ctx, "/", log)
 	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: 22})
 	if err != nil {
 		return nil, nil, errors.New("could not open debug SSH listener")
@@ -183,7 +183,7 @@ func debugHostSeed() ([]byte, error) {
 
 var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|tsl258[34x]|\b[0-9]+-00(?:29|39)\b`)
 
-func debugSnapshot(root string, kernelLog []byte) string {
+func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 	var b strings.Builder
 	for _, path := range []string{"/proc/sys/kernel/osrelease", "/proc/version", "/proc/sys/kernel/random/boot_id", "/run/encore/slot", "/etc/encore-display-version"} {
 		data, err := os.ReadFile(filepath.Join(root, path))
@@ -200,15 +200,31 @@ func debugSnapshot(root string, kernelLog []byte) string {
 			fmt.Fprintf(&b, "%s sha256: %x\n", path, sha256.Sum256(data))
 		}
 	}
-	for _, address := range []string{"29", "39"} {
+	// Bound the entire light snapshot, even if multiple I²C buses have one.
+	lightCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, sensor := range [...]struct{ address, driver string }{{"29", "tsl258x"}, {"39", "tsl2540"}} {
+		address := sensor.address
 		devices, _ := filepath.Glob(filepath.Join(root, "/sys/bus/i2c/devices/*-00"+address))
 		if len(devices) == 0 {
 			fmt.Fprintf(&b, "no I2C device at address 0x%s\n", address)
 		}
 		for _, device := range devices {
 			driver, _ := os.Readlink(filepath.Join(device, "driver"))
-			_, err := os.Stat(filepath.Join(device, "als_measurement"))
-			fmt.Fprintf(&b, "%s driver=%q als_measurement=%t\n", filepath.Base(device), driver, err == nil)
+			path := filepath.Join(device, "als_measurement")
+			info, err := os.Stat(path)
+			name := filepath.Base(device)
+			fmt.Fprintf(&b, "%s driver=%q als_measurement=%t\n", name, driver, err == nil)
+			if filepath.Base(driver) != sensor.driver || err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			m, err := biscuitLight(path).measure(lightCtx)
+			if err != nil {
+				fmt.Fprintf(&b, "%s light sample unavailable\n", name)
+				continue
+			}
+			fmt.Fprintf(&b, "%s light sample: seq=%d start_ns=%d end_ns=%d lux=%.0f ch0=%d ch1=%d\n",
+				name, m.seq, m.start, m.end, m.reading.Lux, m.channel0, m.channel1)
 		}
 	}
 	b.WriteString("current kernel probe log:\n")

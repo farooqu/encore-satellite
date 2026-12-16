@@ -28,9 +28,13 @@ retains the vendor's fixed gain and timing; its useful room-light range and
 accuracy through the Dot's enclosure are not yet known.
 
 After the signed A/B update on the pilot Dot, check that Dev SSH `diagnose`
-lists `0x29` bound to `tsl258x` with `als_measurement=true`. Check for numeric lux
-in Home Assistant, then cover and uncover the sensor while observing readings
-across several five-second polls. A binding alone does not qualify the lux path.
+lists `0x29` bound to `tsl258x` with `als_measurement=true`. The report takes
+one bounded sample per bound sensor when the paired Dev SSH window opens. It
+shows the sequence, monotonic acquisition timestamps, whole lux, and both raw
+channel counts. Failed reads show `light sample unavailable`. The `diagnose`
+command returns that fixed report; reopen the window at each room-light level
+to capture a new sample. Compare raw counts even if Home Assistant remains at
+zero. A binding alone does not qualify the lux path.
 
 ## TSL2540 trial on Linux 6.1.194
 

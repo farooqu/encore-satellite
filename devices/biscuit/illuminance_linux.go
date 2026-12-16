@@ -33,33 +33,47 @@ func discoverLight(driversDir string) *illuminance.Monitor {
 }
 
 func (s biscuitLight) Read(ctx context.Context) (illuminance.Reading, error) {
+	measurement, err := s.measure(ctx)
+	return measurement.reading, err
+}
+
+type biscuitLightMeasurement struct {
+	reading            illuminance.Reading
+	seq, start, end    uint64
+	channel0, channel1 uint64
+}
+
+func (s biscuitLight) measure(ctx context.Context) (biscuitLightMeasurement, error) {
 	// Keep the sysfs read off API and audio workers and allow cancellation.
 	cmd := exec.CommandContext(ctx, "/bin/cat", string(s))
 	cmd.WaitDelay = 100 * time.Millisecond
 	b, err := cmd.Output()
 	if err != nil {
-		return illuminance.Reading{}, err
+		return biscuitLightMeasurement{}, err
 	}
 	fields := strings.Fields(string(b))
 	if len(fields) != 7 || fields[0] != "1" {
-		return illuminance.Reading{}, fmt.Errorf("invalid light measurement format")
+		return biscuitLightMeasurement{}, fmt.Errorf("invalid light measurement format")
 	}
 	var values [6]uint64
 	for i, bits := range [...]int{64, 63, 63, 16, 16, 16} {
 		values[i], err = strconv.ParseUint(fields[i+1], 10, bits)
 		if err != nil {
-			return illuminance.Reading{}, fmt.Errorf("invalid light measurement: %w", err)
+			return biscuitLightMeasurement{}, fmt.Errorf("invalid light measurement: %w", err)
 		}
 	}
 	var now unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
-		return illuminance.Reading{}, err
+		return biscuitLightMeasurement{}, err
 	}
 	start, end := int64(values[1]), int64(values[2])
 	age := time.Duration(now.Nano() - start)
 	if start == 0 || end < start || end > now.Nano() || age > illuminance.MaxAge {
-		return illuminance.Reading{}, fmt.Errorf("invalid or expired light acquisition time")
+		return biscuitLightMeasurement{}, fmt.Errorf("invalid or expired light acquisition time")
 	}
 	// Use the driver's acquisition interval, not the Go poll time.
-	return illuminance.Reading{Lux: float64(values[3]), At: time.Now().Add(-age)}, nil
+	return biscuitLightMeasurement{
+		reading: illuminance.Reading{Lux: float64(values[3]), At: time.Now().Add(-age)},
+		seq:     values[0], start: values[1], end: values[2], channel0: values[4], channel1: values[5],
+	}, nil
 }

@@ -5,6 +5,7 @@ package biscuit
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 func TestDebugSSHOnlyAcceptsPinnedKeyAndDiagnostics(t *testing.T) {
@@ -39,10 +41,17 @@ func TestDebugSSHOnlyAcceptsPinnedKeyAndDiagnostics(t *testing.T) {
 			t.Fatal("accepted a key list, key options, or missing key")
 		}
 	}
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		t.Fatal(err)
+	}
+	start, end := now.Nano()-720_000_000, now.Nano()
 	root := t.TempDir()
 	for path, value := range map[string]string{
 		"sys/kernel/notes":                                "abc",
 		"sys/bus/i2c/devices/2-0039/name":                 "tsl2540\n",
+		"sys/bus/i2c/devices/3-0039/als_measurement":      fmt.Sprintf("1 9 %d %d 0 22 malformed-field\n", start, end),
+		"sys/bus/i2c/devices/8-0029/als_measurement":      fmt.Sprintf("1 71 %d %d 0 673 147\n", start, end),
 		"data/encore/diagnostics/system/previous/boot-id": "older-boot\n",
 		"data/encore/diagnostics/system/previous/log":     "tsl2540 2-0039: Probe failed.\nother retained line\n",
 	} {
@@ -54,17 +63,17 @@ func TestDebugSSHOnlyAcceptsPinnedKeyAndDiagnostics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	alt := filepath.Join(root, "sys/bus/i2c/devices/8-0029")
-	if err := os.Mkdir(alt, 0700); err != nil {
-		t.Fatal(err)
+	for device, driver := range map[string]string{"8-0029": "tsl258x", "3-0039": "tsl2540"} {
+		if err := os.Symlink("../../drivers/"+driver, filepath.Join(root, "sys/bus/i2c/devices", device, "driver")); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Symlink("../../drivers/tsl258x", filepath.Join(alt, "driver")); err != nil {
-		t.Fatal(err)
-	}
-	result := debugSnapshot(root, []byte("other current line\ntsl258x 8-0029: Light sensor found, tsl2584tsv.\n"))
+	result := debugSnapshot(t.Context(), root, []byte("other current line\ntsl258x 8-0029: Light sensor found, tsl2584tsv.\n"))
 	for _, want := range []string{
-		`8-0029 driver="../../drivers/tsl258x" als_measurement=false`,
+		`8-0029 driver="../../drivers/tsl258x" als_measurement=true`,
+		fmt.Sprintf("8-0029 light sample: seq=71 start_ns=%d end_ns=%d lux=0 ch0=673 ch1=147\n", start, end),
 		`2-0039 driver="" als_measurement=false`,
+		"3-0039 light sample unavailable\n",
 		"/sys/kernel/notes sha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
 		"/sys/firmware/fdt sha256: unavailable",
 		"current kernel probe log:\ntsl258x 8-0029: Light sensor found, tsl2584tsv.",
@@ -74,8 +83,8 @@ func TestDebugSSHOnlyAcceptsPinnedKeyAndDiagnostics(t *testing.T) {
 			t.Errorf("diagnose missing %q in:\n%s", want, result)
 		}
 	}
-	if strings.Contains(result, "other ") {
-		t.Errorf("diagnose included unrelated logs:\n%s", result)
+	if strings.Contains(result, "other ") || strings.Contains(result, "malformed-field") {
+		t.Errorf("diagnose included unfiltered data:\n%s", result)
 	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
