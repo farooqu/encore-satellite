@@ -207,12 +207,8 @@ func debugSnapshot(root string, kernelLog []byte) string {
 		}
 		for _, device := range devices {
 			driver, _ := os.Readlink(filepath.Join(device, "driver"))
-			fmt.Fprintf(&b, "%s driver=%q", filepath.Base(device), driver)
-			if address == "39" {
-				_, err := os.Stat(filepath.Join(device, "als_measurement"))
-				fmt.Fprintf(&b, " als_measurement=%t", err == nil)
-			}
-			b.WriteByte('\n')
+			_, err := os.Stat(filepath.Join(device, "als_measurement"))
+			fmt.Fprintf(&b, "%s driver=%q als_measurement=%t\n", filepath.Base(device), driver, err == nil)
 		}
 	}
 	b.WriteString("current kernel probe log:\n")

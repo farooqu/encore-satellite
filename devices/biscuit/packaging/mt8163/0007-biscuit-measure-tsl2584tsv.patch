@@ -1,0 +1,194 @@
+--- a/drivers/iio/light/libreecho/tsl2583.c
++++ b/drivers/iio/light/libreecho/tsl2583.c
+@@ -31,6 +31,9 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/iio/iio.h>
++#include <linux/iopoll.h>
++#include <linux/ktime.h>
++#include <linux/math64.h>
+
+ #define ID_UNKNOWN		0
+ #define ID_TSL2580		1 /* the TSL2580 is SMBus version of TSL2581 */
+@@ -156,6 +159,7 @@
+ 	int taos_chip_status;
+ 	u8 taos_config[8];
+ 	int id;
++	u64 measurement_seq;
+ #ifdef CONFIG_ALS_TSL2584_AUTOZERO
+ 	u32 autozero_period_ms;
+ 	struct delayed_work autozero_work;
+@@ -671,6 +675,116 @@
+ 	return ret;
+ }
+
++/* DS000352: ADC_VALID is bit 4; ADC_INTR is bit 5. The legacy
++ * driver's status names are not the TSL2584TSV control-register map.
++ */
++#define TSL2584_ADC_VALID BIT(4)
++#define TSL2584_CMD_AUTOINC BIT(5)
++
++static ssize_t als_measurement_show(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	static const int gain_factor[] = { 1, 8, 16, 111 };
++	struct i2c_client *client = to_i2c_client(dev);
++	struct tsl258x_chip *chip = iio_priv(i2c_get_clientdata(client));
++	const u8 ctrl = TSL258X_CMD_REG | TSL258X_CNTRL;
++	const u8 on = TSL258X_CNTL_PWR_ON | TSL258X_CNTL_ADC_ENBL;
++	int ret, status, atime, gain, cycles, ch0, ch1, limit;
++	u64 start, end;
++	u8 data[4];
++	s64 signal, lux;
++
++	if (!mutex_trylock(&chip->als_mutex))
++		return -EAGAIN;
++	ret = -EAGAIN;
++	if (chip->taos_chip_status != TSL258X_CHIP_WORKING)
++		goto out;
++	ret = i2c_smbus_read_byte_data(client, ctrl);
++	if (ret < 0)
++		goto out;
++	if ((ret & on) != on) {
++		ret = -EAGAIN;
++		goto out;
++	}
++	atime = i2c_smbus_read_byte_data(client, TSL258X_CMD_REG | TSL258X_ALS_TIME);
++	gain = i2c_smbus_read_byte_data(client, TSL258X_CMD_REG | TSL258X_GAIN);
++	if (atime < 0 || gain < 0) {
++		ret = atime < 0 ? atime : gain;
++		goto out;
++	}
++	/* Use the applied timing and gain, not pending legacy sysfs settings. */
++	if (!atime) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
++	cycles = 256 - atime;
++
++	/* Keep power and autozero settings intact. Accept only a low-to-high
++	 * ADC_VALID transition after restarting integration, never cached lux.
++	 */
++	ret = i2c_smbus_write_byte_data(client, ctrl, TSL258X_CNTL_PWR_ON);
++	if (!ret) {
++		status = i2c_smbus_read_byte_data(client, ctrl);
++		if (status < 0)
++			ret = status;
++		else if ((status & (on | TSL2584_ADC_VALID)) != TSL258X_CNTL_PWR_ON) {
++			dev_warn_ratelimited(dev, "ADC did not reset (control %#x)\n",
++					     status);
++			ret = -EAGAIN;
++		}
++	}
++	start = ktime_get_ns();
++	status = i2c_smbus_write_byte_data(client, ctrl, on);
++	if (ret < 0)
++		goto out;
++	if (status < 0) {
++		ret = status;
++		goto out;
++	}
++	ret = read_poll_timeout(i2c_smbus_read_byte_data, status,
++				status < 0 || (status & TSL2584_ADC_VALID),
++				10000, 1250000, true, client, ctrl);
++	if (ret == -ETIMEDOUT)
++		dev_warn_ratelimited(dev, "ADC conversion timed out\n");
++	if (status < 0)
++		ret = status;
++	if (ret)
++		goto out;
++	if ((status & on) != on) {
++		ret = -EAGAIN;
++		goto out;
++	}
++	ret = i2c_smbus_read_i2c_block_data(client,
++		TSL258X_CMD_REG | TSL2584_CMD_AUTOINC | TSL258X_ALS_CHAN0LO,
++		sizeof(data), data);
++	end = ktime_get_ns();
++	if (ret != sizeof(data)) {
++		ret = ret < 0 ? ret : -EIO;
++		goto out;
++	}
++
++	ch0 = data[0] | (data[1] << 8);
++	ch1 = data[2] | (data[3] << 8);
++	limit = min(65535, cycles * 1024 - 1);
++	if (ch0 >= limit || ch1 >= limit) {
++		ret = -ERANGE;
++		goto out;
++	}
++	/* Vendor no-glass estimate, in whole lx. Widen before multiplying;
++	 * do not reuse the legacy mililux clamp or claim factory calibration.
++	 */
++	signal = ch0 + ch1 <= NOISE_THRESHOLD ? 0 :
++		 max(0, MILILUX_COFF * ch0 - CH1_COFF * ch1);
++	lux = div_s64(signal * COFF_1_NO_GLASS * 10,
++		      27 * cycles * gain_factor[gain & 3] * MILILUX_COFF);
++	ret = sysfs_emit(buf, "1 %llu %llu %llu %lld %d %d\n",
++			 ++chip->measurement_seq, start, end, lux, ch0, ch1);
++out:
++	mutex_unlock(&chip->als_mutex);
++	return ret;
++}
++static DEVICE_ATTR_RO(als_measurement);
++
+ /* Sysfs Interface Functions */
+
+ static ssize_t taos_power_state_show(struct device *dev,
+@@ -686,15 +800,18 @@
+ 	struct device_attribute *attr, const char *buf, size_t len)
+ {
+ 	struct iio_dev *indio_dev = dev_get_drvdata(dev);
++	struct tsl258x_chip *chip = iio_priv(indio_dev);
+ 	unsigned long value;
+
+ 	if (kstrtoul(buf, 0, &value))
+ 		return -EINVAL;
+
++	mutex_lock(&chip->als_mutex);
+ 	if (value == 0)
+ 		taos_chip_off(indio_dev);
+ 	else
+ 		taos_chip_on(indio_dev);
++	mutex_unlock(&chip->als_mutex);
+
+ 	return len;
+ }
+@@ -941,6 +1058,7 @@
+ 		}
+ 	}
+
++	mutex_lock(&chip->als_mutex);
+ 	if (chip->taos_chip_status == TSL258X_CHIP_WORKING)
+ 		taos_chip_off(indio_dev);
+
+@@ -949,6 +1067,7 @@
+ 	memcpy(taos_device_lux, &value[1], (value[0] * 4));
+
+ 	taos_chip_on(indio_dev);
++	mutex_unlock(&chip->als_mutex);
+
+ 	return len;
+ }
+@@ -1349,6 +1468,10 @@
+ 	if (ret)
+ 		return ret;
+
++	if (chip->id == ID_TSL2584TSV && taos_tsl258x_chip_id(buf) == ID_TSL2584TSV &&
++	    device_create_file(&clientp->dev, &dev_attr_als_measurement))
++		dev_warn(&clientp->dev, "could not expose als_measurement\n");
++
+ 	dev_info(&clientp->dev, "Light sensor found, %s.\n",
+ 		tsl2583x_get_name(chip));
+ 	return 0;
+@@ -1396,7 +1519,10 @@
+ 	struct iio_dev *indio_dev = i2c_get_clientdata(client);
+ 	struct tsl258x_chip *chip = iio_priv(indio_dev);
+
++	device_remove_file(&client->dev, &dev_attr_als_measurement);
++	mutex_lock(&chip->als_mutex);
+ 	taos_chip_off(indio_dev);
++	mutex_unlock(&chip->als_mutex);
+ #ifdef CONFIG_ALS_TSL2584_AUTOZERO
+ 	cancel_delayed_work_sync(&chip->autozero_work);
+ #endif

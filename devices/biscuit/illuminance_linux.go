@@ -14,17 +14,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const biscuitLightDriver = "/sys/bus/i2c/drivers/tsl2540"
+const biscuitLightDrivers = "/sys/bus/i2c/drivers"
 
 type biscuitLight string
 
-func discoverLight(driverDir string) *illuminance.Monitor {
-	// The driver directory lists bound devices, independent of I²C bus numbering.
-	// Legacy kernels lack als_measurement even if the chip is bound.
-	paths, _ := filepath.Glob(filepath.Join(driverDir, "*-0039", "als_measurement"))
-	for _, path := range paths {
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return illuminance.New(biscuitLight(path))
+func discoverLight(driversDir string) *illuminance.Monitor {
+	// Keep the existing TSL2540 source when present. A bound driver alone
+	// isn't enough: both sources must expose the fresh measurement ABI.
+	for _, pattern := range []string{"tsl2540/*-0039", "tsl258x/*-0029"} {
+		paths, _ := filepath.Glob(filepath.Join(driversDir, pattern, "als_measurement"))
+		for _, path := range paths {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				return illuminance.New(biscuitLight(path))
+			}
 		}
 	}
 	return nil
@@ -58,6 +60,6 @@ func (s biscuitLight) Read(ctx context.Context) (illuminance.Reading, error) {
 	if start == 0 || end < start || end > now.Nano() || age > illuminance.MaxAge {
 		return illuminance.Reading{}, fmt.Errorf("invalid or expired light acquisition time")
 	}
-	// The measurement brackets the bus acquisition, not the optical integration.
+	// Use the driver's acquisition interval, not the Go poll time.
 	return illuminance.Reading{Lux: float64(values[3]), At: time.Now().Add(-age)}, nil
 }

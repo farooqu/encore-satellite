@@ -63,7 +63,7 @@ func TestDebugSSHOnlyAcceptsPinnedKeyAndDiagnostics(t *testing.T) {
 	}
 	result := debugSnapshot(root, []byte("other current line\ntsl258x 8-0029: Light sensor found, tsl2584tsv.\n"))
 	for _, want := range []string{
-		`8-0029 driver="../../drivers/tsl258x"`,
+		`8-0029 driver="../../drivers/tsl258x" als_measurement=false`,
 		`2-0039 driver="" als_measurement=false`,
 		"/sys/kernel/notes sha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
 		"/sys/firmware/fdt sha256: unavailable",

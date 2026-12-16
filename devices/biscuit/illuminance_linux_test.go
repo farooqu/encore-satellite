@@ -17,8 +17,11 @@ import (
 )
 
 func TestBiscuitIlluminanceEncryptedAPI(t *testing.T) {
-	driver := t.TempDir()
-	chip := t.TempDir()
+	drivers := t.TempDir()
+	chip := filepath.Join(drivers, "tsl258x", "3-0029")
+	if err := os.MkdirAll(chip, 0700); err != nil {
+		t.Fatal(err)
+	}
 	write := func(attr, value string) {
 		t.Helper()
 		tmp := filepath.Join(chip, "next")
@@ -29,16 +32,13 @@ func TestBiscuitIlluminanceEncryptedAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("als_lux", "999\n")
-	if err := os.Symlink(chip, filepath.Join(driver, "3-0039")); err != nil {
-		t.Fatal(err)
-	}
-	if discoverLight(driver).Supported() {
+	write("illuminance0_input", "999\n")
+	if discoverLight(drivers).Supported() {
 		t.Fatal("legacy kernel advertised illuminance")
 	}
 	const attr = "als_measurement"
 	write(attr, "invalid\n")
-	d := &biscuitControls{Proxy: bluetooth.New(managementRadio{}, bluetooth.Options{}), light: discoverLight(driver)}
+	d := &biscuitControls{Proxy: bluetooth.New(managementRadio{}, bluetooth.Options{}), light: discoverLight(drivers)}
 	key, err := esphome.GeneratePSK()
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +95,36 @@ listing:
 	}
 	time.Sleep(time.Second)
 	wantState(0, true)
+}
+
+func TestBiscuitLightPrefersTSL2540(t *testing.T) {
+	drivers := t.TempDir()
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		t.Fatal(err)
+	}
+	for device, lux := range map[string]int{"tsl2540/7-0039": 53, "tsl258x/2-0029": 17} {
+		dir := filepath.Join(drivers, device)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "als_measurement"), fmt.Appendf(nil, "1 1 %d %d %d 121 8\n", now.Nano()-100, now.Nano(), lux), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	light := discoverLight(drivers)
+	if !light.Supported() {
+		t.Fatal("no illuminance source")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	light.Run(ctx, func() {
+		got, err := light.Snapshot()
+		if ctx.Err() == nil && (err != nil || got.Lux != 53) {
+			t.Errorf("expected TSL2540 reading: got %+v, %v", got, err)
+		}
+		cancel()
+	})
 }
 
 func TestBiscuitLightRejectsExpiredAcquisition(t *testing.T) {

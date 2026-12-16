@@ -1,15 +1,35 @@
 # Biscuit illuminance trial
 
-The Biscuit ESPHome endpoint exposes **Illuminance** (`lx`) when the bound
-TSL2540 driver provides `als_measurement`. The runtime polls every five seconds.
-An unreadable, malformed, or expired acquisition reports unavailable; zero lux
-is a valid reading. Kernels without the new endpoint omit the entity.
+The Biscuit ESPHome endpoint exposes **Illuminance** (`lx`) when a bound light
+sensor provides `als_measurement`. Encore prefers the TSL2540 at `0x39` and uses
+the TSL2584TSV at `0x29` when the TSL2540 endpoint is absent. The runtime polls
+every five seconds. An unreadable, malformed, or expired acquisition reports
+unavailable; zero lux is a valid reading. Kernels without the endpoint omit the
+entity.
 
-These are trial readings. Encore checks the age of the bus acquisition but
-cannot tell when the sensor integrated the light. The runtime never writes
-sensor settings or falls back to the legacy `als_lux` endpoint.
+These are driver-estimated, uncalibrated readings. The runtime never writes
+sensor settings or falls back to legacy lux attributes.
 
-## One-Dot trial on Linux 6.1.194
+## TSL2584TSV trial
+
+The [TSL2584TSV kernel patch](packaging/mt8163/0007-biscuit-measure-tsl2584tsv.patch)
+exposes the same versioned record on the I²C device after chip identification.
+The driver keeps sensor power on, restarts the ADC, and requires a low-to-high
+`ADC_VALID` transition before reading both channels. The bit and auto-increment
+read follow the [ams OSRAM datasheet](https://look.ams-osram.com/m/a4a45ba84454eaa/original/TSL2584TSV-DS000352.pdf).
+The read serializes with autozero and suspend, and rejects missing conversions,
+bus errors, short reads, and saturation. It never publishes cached lux. The
+record timestamps bracket the restarted conversion and channel read. Conversion
+uses the applied timing and gain with the vendor's no-glass estimate. The pilot
+retains the vendor's fixed gain and timing; its useful room-light range and
+accuracy through the Dot's enclosure are not yet known.
+
+After the signed A/B update on the pilot Dot, check that Dev SSH `diagnose`
+lists `0x29` bound to `tsl258x` with `als_measurement=true`. Check for numeric lux
+in Home Assistant, then cover and uncover the sensor while observing readings
+across several five-second polls. A binding alone does not qualify the lux path.
+
+## TSL2540 trial on Linux 6.1.194
 
 The [Biscuit recipe patch](packaging/mt8163/0006-biscuit-harden-tsl2540-measurements.patch)
 ports the measurement ABI to the imported 6.1 driver. It retains the board's
