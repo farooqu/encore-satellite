@@ -14,9 +14,12 @@ sensor settings or falls back to legacy lux attributes.
 
 The [TSL2584TSV kernel patch](packaging/mt8163/0007-biscuit-measure-tsl2584tsv.patch)
 exposes the same versioned record on the I²C device after chip identification.
-The driver keeps sensor power on, restarts the ADC, and requires a low-to-high
-`ADC_VALID` transition before reading both channels. The bit and auto-increment
-read follow the [ams OSRAM datasheet](https://look.ams-osram.com/m/a4a45ba84454eaa/original/TSL2584TSV-DS000352.pdf).
+On 656B, Dev.98 published the entity but no fresh readings: `ADC_VALID` stayed
+set with the ADC disabled (`CONTROL=0x11`). Instead of waiting for it to clear,
+the driver uses the one-cycle interrupt described in the [ams OSRAM datasheet](https://look.ams-osram.com/m/a4a45ba84454eaa/original/TSL2584TSV-DS000352.pdf).
+It clears the interrupt with the ADC off, verifies the latch is clear, and waits
+for the next conversion to set it and stop integration. It reads both channels
+with auto-increment and restores the original ADC configuration on exit.
 The read serializes with autozero and suspend, and rejects missing conversions,
 bus errors, short reads, and saturation. It never publishes cached lux. The
 record timestamps bracket the restarted conversion and channel read. Conversion

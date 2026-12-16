@@ -18,14 +18,14 @@
  #ifdef CONFIG_ALS_TSL2584_AUTOZERO
  	u32 autozero_period_ms;
  	struct delayed_work autozero_work;
-@@ -671,6 +675,116 @@
+@@ -671,6 +675,141 @@
  	return ret;
  }
 
-+/* DS000352: ADC_VALID is bit 4; ADC_INTR is bit 5. The legacy
-+ * driver's status names are not the TSL2584TSV control-register map.
-+ */
++/* DS000352: stop integration after the first cycle, with persistence 0. */
 +#define TSL2584_ADC_VALID BIT(4)
++#define TSL2584_ADC_INTR BIT(5)
++#define TSL2584_INTR_SINGLE (BIT(6) | BIT(4))
 +#define TSL2584_CMD_AUTOINC BIT(5)
 +
 +static ssize_t als_measurement_show(struct device *dev,
@@ -35,8 +35,11 @@
 +	struct i2c_client *client = to_i2c_client(dev);
 +	struct tsl258x_chip *chip = iio_priv(i2c_get_clientdata(client));
 +	const u8 ctrl = TSL258X_CMD_REG | TSL258X_CNTRL;
++	const u8 intr = TSL258X_CMD_REG | TSL258X_INTERRUPT;
++	const u8 clear = TSL258X_CMD_REG | TSL258X_CMD_SPL_FN |
++			 TSL258X_CMD_ALS_INT_CLR;
 +	const u8 on = TSL258X_CNTL_PWR_ON | TSL258X_CNTL_ADC_ENBL;
-+	int ret, status, atime, gain, cycles, ch0, ch1, limit;
++	int ret, status, saved_intr, atime, gain, cycles, ch0, ch1, limit;
 +	u64 start, end;
 +	u8 data[4];
 +	s64 signal, lux;
@@ -65,50 +68,72 @@
 +		goto out;
 +	}
 +	cycles = 256 - atime;
++	saved_intr = i2c_smbus_read_byte_data(client, intr);
++	if (saved_intr < 0) {
++		ret = saved_intr;
++		goto out;
++	}
 +
-+	/* Keep power and autozero settings intact. Accept only a low-to-high
-+	 * ADC_VALID transition after restarting integration, never cached lux.
++	/* ADC_VALID stays set across ADC disable on 656B. Clear the interrupt
++	 * latch with the ADC off, then let the next conversion set it and stop
++	 * the ADC sequencer so both channels come from that conversion.
 +	 */
 +	ret = i2c_smbus_write_byte_data(client, ctrl, TSL258X_CNTL_PWR_ON);
-+	if (!ret) {
-+		status = i2c_smbus_read_byte_data(client, ctrl);
-+		if (status < 0)
-+			ret = status;
-+		else if ((status & (on | TSL2584_ADC_VALID)) != TSL258X_CNTL_PWR_ON) {
-+			dev_warn_ratelimited(dev, "ADC did not reset (control %#x)\n",
-+					     status);
-+			ret = -EAGAIN;
-+		}
++	if (ret < 0)
++		goto restore;
++	ret = i2c_smbus_write_byte_data(client, intr, TSL2584_INTR_SINGLE);
++	if (ret < 0)
++		goto restore;
++	ret = i2c_smbus_write_byte(client, clear);
++	if (ret < 0)
++		goto restore;
++	ret = i2c_smbus_read_byte_data(client, ctrl);
++	if (ret < 0)
++		goto restore;
++	if ((ret & (on | TSL2584_ADC_INTR)) != TSL258X_CNTL_PWR_ON) {
++		dev_warn_ratelimited(dev, "conversion interrupt did not clear (control %#x)\n", ret);
++		ret = -EAGAIN;
++		goto restore;
 +	}
 +	start = ktime_get_ns();
-+	status = i2c_smbus_write_byte_data(client, ctrl, on);
++	ret = i2c_smbus_write_byte_data(client, ctrl, on);
 +	if (ret < 0)
-+		goto out;
-+	if (status < 0) {
-+		ret = status;
-+		goto out;
-+	}
++		goto restore;
 +	ret = read_poll_timeout(i2c_smbus_read_byte_data, status,
-+				status < 0 || (status & TSL2584_ADC_VALID),
++				status < 0 || (status & TSL2584_ADC_INTR),
 +				10000, 1250000, true, client, ctrl);
 +	if (ret == -ETIMEDOUT)
 +		dev_warn_ratelimited(dev, "ADC conversion timed out\n");
 +	if (status < 0)
 +		ret = status;
 +	if (ret)
-+		goto out;
-+	if ((status & on) != on) {
++		goto restore;
++	if (!(status & TSL258X_CNTL_PWR_ON) || !(status & TSL2584_ADC_VALID)) {
 +		ret = -EAGAIN;
-+		goto out;
++		goto restore;
 +	}
 +	ret = i2c_smbus_read_i2c_block_data(client,
 +		TSL258X_CMD_REG | TSL2584_CMD_AUTOINC | TSL258X_ALS_CHAN0LO,
 +		sizeof(data), data);
 +	end = ktime_get_ns();
-+	if (ret != sizeof(data)) {
-+		ret = ret < 0 ? ret : -EIO;
++	ret = ret == sizeof(data) ? 0 : ret < 0 ? ret : -EIO;
++
++restore:
++	/* Attempt the full restore even if a bus transaction failed. */
++	status = i2c_smbus_write_byte_data(client, ctrl, TSL258X_CNTL_PWR_ON);
++	if (!ret)
++		ret = status;
++	status = i2c_smbus_write_byte(client, clear);
++	if (!ret)
++		ret = status;
++	status = i2c_smbus_write_byte_data(client, intr, saved_intr);
++	if (!ret)
++		ret = status;
++	status = i2c_smbus_write_byte_data(client, ctrl, on);
++	if (!ret)
++		ret = status;
++	if (ret)
 +		goto out;
-+	}
 +
 +	ch0 = data[0] | (data[1] << 8);
 +	ch1 = data[2] | (data[3] << 8);
@@ -135,7 +160,7 @@
  /* Sysfs Interface Functions */
 
  static ssize_t taos_power_state_show(struct device *dev,
-@@ -686,15 +800,18 @@
+@@ -686,15 +825,18 @@
  	struct device_attribute *attr, const char *buf, size_t len)
  {
  	struct iio_dev *indio_dev = dev_get_drvdata(dev);
@@ -154,7 +179,7 @@
 
  	return len;
  }
-@@ -941,6 +1058,7 @@
+@@ -941,6 +1083,7 @@
  		}
  	}
 
@@ -162,7 +187,7 @@
  	if (chip->taos_chip_status == TSL258X_CHIP_WORKING)
  		taos_chip_off(indio_dev);
 
-@@ -949,6 +1067,7 @@
+@@ -949,6 +1092,7 @@
  	memcpy(taos_device_lux, &value[1], (value[0] * 4));
 
  	taos_chip_on(indio_dev);
@@ -170,7 +195,7 @@
 
  	return len;
  }
-@@ -1349,6 +1468,10 @@
+@@ -1349,6 +1493,10 @@
  	if (ret)
  		return ret;
 
@@ -181,7 +206,7 @@
  	dev_info(&clientp->dev, "Light sensor found, %s.\n",
  		tsl2583x_get_name(chip));
  	return 0;
-@@ -1396,7 +1519,10 @@
+@@ -1396,7 +1544,10 @@
  	struct iio_dev *indio_dev = i2c_get_clientdata(client);
  	struct tsl258x_chip *chip = iio_priv(indio_dev);
 
