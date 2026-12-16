@@ -395,6 +395,7 @@ func (d *biscuitControls) sensorSources() sensors.Sources {
 		sources.MicrophoneMuted = d.microphone.Muted
 	}
 	sources.Illuminance = d.light
+	sources.IlluminanceDecimals = 3
 	return sources
 }
 

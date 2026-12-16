@@ -58,7 +58,7 @@ listing:
 	for {
 		switch v := peer.receive().(type) {
 		case *api.ListEntitiesSensorResponse:
-			if sensorKey != 0 || v.ObjectId != "illuminance" || v.UnitOfMeasurement != "lx" || v.DeviceClass != "illuminance" || v.StateClass != api.SensorStateClass_STATE_CLASS_MEASUREMENT {
+			if sensorKey != 0 || v.ObjectId != "illuminance" || v.UnitOfMeasurement != "lx" || v.AccuracyDecimals != 3 || v.DeviceClass != "illuminance" || v.StateClass != api.SensorStateClass_STATE_CLASS_MEASUREMENT {
 				t.Fatalf("unexpected sensor: %v", v)
 			}
 			sensorKey = v.Key
@@ -86,10 +86,10 @@ listing:
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
 		t.Fatal(err)
 	}
-	write(attr, fmt.Sprintf("1 17 %d %d 244 3010 945\n", now.Nano()-100, now.Nano()))
+	write(attr, fmt.Sprintf("2 17 %d %d 21 16 0\n", now.Nano()-100, now.Nano()))
 	// The peer read timeout equals the poll interval; give the poll a head start.
 	time.Sleep(time.Second)
-	wantState(244, false)
+	wantState(0.021, false)
 	if err := os.Remove(filepath.Join(chip, attr)); err != nil {
 		t.Fatal(err)
 	}

@@ -27,10 +27,17 @@ uses the applied timing and gain with the vendor's no-glass estimate. The pilot
 retains the vendor's fixed gain and timing; its useful room-light range and
 accuracy through the Dot's enclosure are not yet known.
 
+Dev.100 captured channel 0 counts of 0–1 with the ceiling light off and 16 at
+full brightness on 656B. Both displayed 0 lx because the original record used
+whole lux. TSL2584TSV now emits `2 sequence start_ns end_ns millilux ch0 ch1`;
+Encore converts back to lux and suggests three display decimals to Home
+Assistant. Version 1 still uses whole lux. More digits do not calibrate the
+sensor for the Dot's enclosure.
+
 After the signed A/B update on the pilot Dot, check that Dev SSH `diagnose`
 lists `0x29` bound to `tsl258x` with `als_measurement=true`. The report takes
 one bounded sample per bound sensor when the paired Dev SSH window opens. It
-shows the sequence, monotonic acquisition timestamps, whole lux, and both raw
+shows the sequence, monotonic acquisition timestamps, estimated lux, and both raw
 channel counts. Failed reads show `light sample unavailable`. The `diagnose`
 command returns that fixed report; reopen the window at each room-light level
 to capture a new sample. Compare raw counts even if Home Assistant remains at

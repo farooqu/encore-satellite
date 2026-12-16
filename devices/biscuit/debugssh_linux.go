@@ -223,7 +223,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 				fmt.Fprintf(&b, "%s light sample unavailable\n", name)
 				continue
 			}
-			fmt.Fprintf(&b, "%s light sample: seq=%d start_ns=%d end_ns=%d lux=%.0f ch0=%d ch1=%d\n",
+			fmt.Fprintf(&b, "%s light sample: seq=%d start_ns=%d end_ns=%d lux=%g ch0=%d ch1=%d\n",
 				name, m.seq, m.start, m.end, m.reading.Lux, m.channel0, m.channel1)
 		}
 	}

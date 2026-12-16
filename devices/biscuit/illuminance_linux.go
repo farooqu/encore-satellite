@@ -52,11 +52,21 @@ func (s biscuitLight) measure(ctx context.Context) (biscuitLightMeasurement, err
 		return biscuitLightMeasurement{}, err
 	}
 	fields := strings.Fields(string(b))
-	if len(fields) != 7 || fields[0] != "1" {
+	if len(fields) != 7 {
+		return biscuitLightMeasurement{}, fmt.Errorf("invalid light measurement format")
+	}
+	var luxBits int
+	var luxDivisor float64
+	switch fields[0] {
+	case "1": // TSL2540 and older TSL2584TSV: whole lux.
+		luxBits, luxDivisor = 16, 1
+	case "2": // TSL2584TSV: millilux.
+		luxBits, luxDivisor = 32, 1000
+	default:
 		return biscuitLightMeasurement{}, fmt.Errorf("invalid light measurement format")
 	}
 	var values [6]uint64
-	for i, bits := range [...]int{64, 63, 63, 16, 16, 16} {
+	for i, bits := range [...]int{64, 63, 63, luxBits, 16, 16} {
 		values[i], err = strconv.ParseUint(fields[i+1], 10, bits)
 		if err != nil {
 			return biscuitLightMeasurement{}, fmt.Errorf("invalid light measurement: %w", err)
@@ -73,7 +83,7 @@ func (s biscuitLight) measure(ctx context.Context) (biscuitLightMeasurement, err
 	}
 	// Use the driver's acquisition interval, not the Go poll time.
 	return biscuitLightMeasurement{
-		reading: illuminance.Reading{Lux: float64(values[3]), At: time.Now().Add(-age)},
+		reading: illuminance.Reading{Lux: float64(values[3]) / luxDivisor, At: time.Now().Add(-age)},
 		seq:     values[0], start: values[1], end: values[2], channel0: values[4], channel1: values[5],
 	}, nil
 }

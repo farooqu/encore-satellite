@@ -42,7 +42,7 @@
 +	int ret, status, saved_intr, atime, gain, cycles, ch0, ch1, limit;
 +	u64 start, end;
 +	u8 data[4];
-+	s64 signal, lux;
++	s64 signal, millilux;
 +
 +	if (!mutex_trylock(&chip->als_mutex))
 +		return -EAGAIN;
@@ -142,15 +142,15 @@
 +		ret = -ERANGE;
 +		goto out;
 +	}
-+	/* Vendor no-glass estimate, in whole lx. Widen before multiplying;
-+	 * do not reuse the legacy mililux clamp or claim factory calibration.
++	/* Vendor no-glass estimate, in millilux. Scale before dividing so
++	 * low-light changes still reach userspace. This is not calibrated.
 +	 */
 +	signal = ch0 + ch1 <= NOISE_THRESHOLD ? 0 :
 +		 max(0, MILILUX_COFF * ch0 - CH1_COFF * ch1);
-+	lux = div_s64(signal * COFF_1_NO_GLASS * 10,
-+		      27 * cycles * gain_factor[gain & 3] * MILILUX_COFF);
-+	ret = sysfs_emit(buf, "1 %llu %llu %llu %lld %d %d\n",
-+			 ++chip->measurement_seq, start, end, lux, ch0, ch1);
++	millilux = div_s64(signal * COFF_1_NO_GLASS * 10000,
++			   27 * cycles * gain_factor[gain & 3] * MILILUX_COFF);
++	ret = sysfs_emit(buf, "2 %llu %llu %llu %lld %d %d\n",
++			 ++chip->measurement_seq, start, end, millilux, ch0, ch1);
 +out:
 +	mutex_unlock(&chip->als_mutex);
 +	return ret;

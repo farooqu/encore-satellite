@@ -12,9 +12,10 @@ import (
 // model or form factor. A missing capability is omitted from discovery and
 // state; a failed read of a supported capability is not absence.
 type Sources struct {
-	MicrophoneMuted func() bool
-	Illuminance     *illuminance.Monitor
-	WiFi            func() (ssid, changeStatus string, err error)
+	MicrophoneMuted     func() bool
+	Illuminance         *illuminance.Monitor
+	IlluminanceDecimals int32
+	WiFi                func() (ssid, changeStatus string, err error)
 }
 
 func key(id string) uint32 { return (&esphome.Base{ObjectID: id}).Key() }
@@ -42,7 +43,7 @@ func (s Sources) catalog() []proto.Message {
 		entities = append(entities, &api.ListEntitiesBinarySensorResponse{Key: key(microphoneMutedID), ObjectId: microphoneMutedID, Name: "Microphone muted", Icon: "mdi:microphone-off"})
 	}
 	if s.Illuminance.Supported() {
-		entities = append(entities, &api.ListEntitiesSensorResponse{Key: key(illuminanceID), ObjectId: illuminanceID, Name: "Illuminance", UnitOfMeasurement: "lx", DeviceClass: "illuminance", StateClass: api.SensorStateClass_STATE_CLASS_MEASUREMENT})
+		entities = append(entities, &api.ListEntitiesSensorResponse{Key: key(illuminanceID), ObjectId: illuminanceID, Name: "Illuminance", UnitOfMeasurement: "lx", AccuracyDecimals: s.IlluminanceDecimals, DeviceClass: "illuminance", StateClass: api.SensorStateClass_STATE_CLASS_MEASUREMENT})
 	}
 	if s.WiFi != nil {
 		entities = append(entities,
