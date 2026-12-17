@@ -38,6 +38,12 @@ the vendor two-channel conversion. Encore scales the resulting millilux by
 400 divided by the unit's factory reference (352 millilux on 656B). Versions
 1 and 2 still read as before on older TSL2584TSV kernels.
 
+Encore no longer forces version 3 channel sums of six or less to zero. A
+Dev.104 light test on 656B measured 0–1 counts with the ceiling off, 4 counts
+twice at 22% brightness, and 19/2 at full brightness. The old cutoff hid the
+repeatable dim response. The factory formula now gives about 6.25 lx for 4/0
+and 1.56 lx for 1/0 on this unit; a single count in darkness may be noise.
+
 After the signed A/B update on the pilot Dot, check that Dev SSH `diagnose`
 lists `0x29` bound to `tsl258x` with `als_measurement=true`. The report takes
 one bounded sample per bound sensor when the paired Dev SSH window opens. It

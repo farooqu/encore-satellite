@@ -197,3 +197,34 @@ func TestBiscuitLightRetainsEstimateWithoutFactoryReference(t *testing.T) {
 		}
 	}
 }
+
+func TestBiscuitLightReportsDimTSL2584TSVReadings(t *testing.T) {
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		t.Fatal(err)
+	}
+	light := biscuitLight{
+		path:      filepath.Join(t.TempDir(), "als_measurement"),
+		dark:      biscuitALSPoint{fields: []string{"0", "0", "0"}},
+		reference: biscuitALSPoint{ch0: 311, ch1: 46, value: 352},
+	}
+	for _, tc := range []struct {
+		ch0, ch1 int
+		wantLux  float64
+	}{
+		{0, 0, 0},
+		{1, 0, 1.5612769},
+		{4, 0, 6.2451076},
+		{1, 2, 0},
+		{19, 2, 25.948408},
+	} {
+		record := fmt.Appendf(nil, "3 1 %d %d 28305 %d %d\n", now.Nano()-100, now.Nano(), tc.ch0, tc.ch1)
+		if err := os.WriteFile(light.path, record, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := light.Read(t.Context())
+		if err != nil || math.Abs(got.Lux-tc.wantLux) > 1e-5 {
+			t.Errorf("counts %d/%d: got %+v, %v; want %g lx", tc.ch0, tc.ch1, got, err, tc.wantLux)
+		}
+	}
+}

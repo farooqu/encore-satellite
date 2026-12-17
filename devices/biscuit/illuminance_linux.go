@@ -156,20 +156,17 @@ func (s biscuitLight) measure(ctx context.Context) (biscuitLightMeasurement, err
 		if gainCycles == 0 || gainCycles > 111*255 {
 			return biscuitLightMeasurement{}, fmt.Errorf("invalid light integration settings")
 		}
-		lux = 0
-		if ch0+ch1 > 6 { // Vendor noise floor, applied to raw counts.
-			if calibrated {
-				ch0 -= int(s.dark.ch0)
-				ch1 -= int(s.dark.ch1)
-			}
-			// Vendor estimate: integration cycles are 2.7 ms. Keep full
-			// precision before comparing against the millilux reference.
-			millilux := float64(max(0, 1000*ch0-1190*ch1)) * 105 / (2.7 * float64(gainCycles))
-			if calibrated {
-				lux = 400 * millilux / s.reference.value
-			} else {
-				lux = float64(uint64(millilux)) / 1000
-			}
+		if calibrated {
+			ch0 -= int(s.dark.ch0)
+			ch1 -= int(s.dark.ch1)
+		}
+		// Integration cycles are 2.7 ms. Keep full precision before
+		// comparing against the factory millilux reference.
+		millilux := float64(max(0, 1000*ch0-1190*ch1)) * 105 / (2.7 * float64(gainCycles))
+		if calibrated {
+			lux = 400 * millilux / s.reference.value
+		} else {
+			lux = float64(uint64(millilux)) / 1000
 		}
 	}
 	// Use the driver's acquisition interval, not the Go poll time.
