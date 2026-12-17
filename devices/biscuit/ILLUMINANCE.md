@@ -7,8 +7,10 @@ every five seconds. An unreadable, malformed, or expired acquisition reports
 unavailable; zero lux is a valid reading. Kernels without the endpoint omit the
 entity.
 
-These are driver-estimated, uncalibrated readings. The runtime never writes
-sensor settings or falls back to legacy lux attributes.
+Encore applies the unit's factory reference when it has usable 0 and 400 lx
+records. It retains the uncalibrated estimate when the records are missing or
+invalid. The runtime never writes sensor settings or reads legacy lux attributes.
+Neither estimate has been verified against a reference meter.
 
 ## TSL2584TSV trial
 
@@ -29,10 +31,12 @@ accuracy through the Dot's enclosure are not yet known.
 
 Dev.100 captured channel 0 counts of 0–1 with the ceiling light off and 16 at
 full brightness on 656B. Both displayed 0 lx because the original record used
-whole lux. TSL2584TSV now emits `2 sequence start_ns end_ns millilux ch0 ch1`;
-Encore converts back to lux and suggests three display decimals to Home
-Assistant. Version 1 still uses whole lux. More digits do not calibrate the
-sensor for the Dot's enclosure.
+whole lux. Version 2 retained millilux. Version 3 emits
+`3 sequence start_ns end_ns gain_cycles ch0 ch1` with the product of gain and
+integration cycles. This lets Encore subtract both dark offsets before using
+the vendor two-channel conversion. Encore scales the resulting millilux by
+400 divided by the unit's factory reference (352 millilux on 656B). Versions
+1 and 2 still read as before on older TSL2584TSV kernels.
 
 After the signed A/B update on the pilot Dot, check that Dev SSH `diagnose`
 lists `0x29` bound to `tsl258x` with `als_measurement=true`. The report takes
@@ -46,8 +50,8 @@ zero. A binding alone does not qualify the lux path.
 For either supported sensor, the paired report checks the bootloader's `idme/alscal`
 device-tree property. It prints only numeric fields from the 0 and 400 lx
 factory records, or reports why no record is available. The stored reference
-value has no implied unit in this report. It does not change the lux estimate
-or expose other IDME properties.
+is printed as stored; the fresh sample shows the same lux calculation used for
+Home Assistant. The report does not expose other IDME properties.
 
 ## TSL2540 trial on Linux 6.1.194
 
@@ -57,6 +61,9 @@ existing I²C node and fixed-gain defaults. A read of `als_measurement` returns
 `1 sequence start_ns end_ns lux ch0 ch1` or a read error, never a cached record
 on acquisition failure. The timestamps are kernel monotonic nanoseconds that
 bracket the bus read and conversion to estimated lux, not the optical exposure.
+The driver already handles the dark offsets. Encore scales its whole-lux
+estimate by 400 divided by the factory reference (298 whole lux on Office 63FB).
+Neither chip's factory scaling clips readings to 400 lx.
 The first observation after a configuration change starts a minimum settling
 delay and returns `EAGAIN`. This delay and an increasing sequence do not prove
 ADC progress, channel latching, sample age, or autozero completion. The vendor

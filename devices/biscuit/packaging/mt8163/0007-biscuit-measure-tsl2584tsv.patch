@@ -1,16 +1,15 @@
 --- a/drivers/iio/light/libreecho/tsl2583.c
 +++ b/drivers/iio/light/libreecho/tsl2583.c
-@@ -31,6 +31,9 @@
+@@ -31,6 +31,8 @@
  #include <linux/module.h>
  #include <linux/of.h>
  #include <linux/iio/iio.h>
 +#include <linux/iopoll.h>
 +#include <linux/ktime.h>
-+#include <linux/math64.h>
 
  #define ID_UNKNOWN		0
  #define ID_TSL2580		1 /* the TSL2580 is SMBus version of TSL2581 */
-@@ -156,6 +159,7 @@
+@@ -156,6 +158,7 @@
  	int taos_chip_status;
  	u8 taos_config[8];
  	int id;
@@ -18,7 +17,7 @@
  #ifdef CONFIG_ALS_TSL2584_AUTOZERO
  	u32 autozero_period_ms;
  	struct delayed_work autozero_work;
-@@ -671,6 +675,141 @@
+@@ -671,6 +674,137 @@
  	return ret;
  }
 
@@ -42,7 +41,6 @@
 +	int ret, status, saved_intr, atime, gain, cycles, ch0, ch1, limit;
 +	u64 start, end;
 +	u8 data[4];
-+	s64 signal, millilux;
 +
 +	if (!mutex_trylock(&chip->als_mutex))
 +		return -EAGAIN;
@@ -142,15 +140,12 @@
 +		ret = -ERANGE;
 +		goto out;
 +	}
-+	/* Vendor no-glass estimate, in millilux. Scale before dividing so
-+	 * low-light changes still reach userspace. This is not calibrated.
++	/* Include the applied gain and integration cycles as a product so
++	 * userspace can apply the per-unit dark offsets before conversion.
 +	 */
-+	signal = ch0 + ch1 <= NOISE_THRESHOLD ? 0 :
-+		 max(0, MILILUX_COFF * ch0 - CH1_COFF * ch1);
-+	millilux = div_s64(signal * COFF_1_NO_GLASS * 10000,
-+			   27 * cycles * gain_factor[gain & 3] * MILILUX_COFF);
-+	ret = sysfs_emit(buf, "2 %llu %llu %llu %lld %d %d\n",
-+			 ++chip->measurement_seq, start, end, millilux, ch0, ch1);
++	ret = sysfs_emit(buf, "3 %llu %llu %llu %d %d %d\n",
++			 ++chip->measurement_seq, start, end,
++			 cycles * gain_factor[gain & 3], ch0, ch1);
 +out:
 +	mutex_unlock(&chip->als_mutex);
 +	return ret;
@@ -160,7 +155,7 @@
  /* Sysfs Interface Functions */
 
  static ssize_t taos_power_state_show(struct device *dev,
-@@ -686,15 +825,18 @@
+@@ -686,15 +820,18 @@
  	struct device_attribute *attr, const char *buf, size_t len)
  {
  	struct iio_dev *indio_dev = dev_get_drvdata(dev);
@@ -179,7 +174,7 @@
 
  	return len;
  }
-@@ -941,6 +1083,7 @@
+@@ -941,6 +1078,7 @@
  		}
  	}
 
@@ -187,7 +182,7 @@
  	if (chip->taos_chip_status == TSL258X_CHIP_WORKING)
  		taos_chip_off(indio_dev);
 
-@@ -949,6 +1092,7 @@
+@@ -949,6 +1087,7 @@
  	memcpy(taos_device_lux, &value[1], (value[0] * 4));
 
  	taos_chip_on(indio_dev);
@@ -195,7 +190,7 @@
 
  	return len;
  }
-@@ -1349,6 +1493,10 @@
+@@ -1349,6 +1488,10 @@
  	if (ret)
  		return ret;
 
@@ -206,7 +201,7 @@
  	dev_info(&clientp->dev, "Light sensor found, %s.\n",
  		tsl2583x_get_name(chip));
  	return 0;
-@@ -1396,7 +1544,10 @@
+@@ -1396,7 +1539,10 @@
  	struct iio_dev *indio_dev = i2c_get_clientdata(client);
  	struct tsl258x_chip *chip = iio_priv(indio_dev);
 

@@ -183,12 +183,8 @@ func debugHostSeed() ([]byte, error) {
 
 var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|tsl258[34x]|\b[0-9]+-00(?:29|39)\b`)
 
-var debugALSPoint = regexp.MustCompile(`^ams_(0|400)_0=([0-9]{1,5}),([0-9]{1,10}(?:\.[0-9]{1,9})?)(?:,([0-9]{1,5}))?$`)
-
-func writeDebugALSCalibration(b *strings.Builder, root string) {
+func writeDebugALSCalibration(b *strings.Builder, dark, reference biscuitALSPoint, err error) {
 	const label = "Light sensor factory calibration"
-	const limit = 1024
-	f, err := os.Open(filepath.Join(root, "/sys/firmware/devicetree/base/idme/alscal/value"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintln(b, label+": property absent")
@@ -197,34 +193,9 @@ func writeDebugALSCalibration(b *strings.Builder, root string) {
 		}
 		return
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(data) > limit {
-		fmt.Fprintln(b, label+": property unreadable")
-		return
-	}
-	var points [2][]string
-	var seen [2]bool
-	for _, field := range strings.Fields(strings.TrimRight(string(data), "\x00")) {
-		key, _, _ := strings.Cut(field, "=")
-		var i int
-		switch key {
-		case "ams_0_0":
-		case "ams_400_0":
-			i = 1
-		default:
-			continue
-		}
-		if seen[i] {
-			points[i] = nil
-		} else {
-			points[i] = debugALSPoint.FindStringSubmatch(field)
-		}
-		seen[i] = true
-	}
-	for i, point := range points {
+	for i, point := range [...][]string{dark.fields, reference.fields} {
 		fmt.Fprintf(b, "%s %d lx target:", label, i*400)
-		if point == nil || (i == 0 && point[4] == "") {
+		if point == nil {
 			fmt.Fprintln(b, " no usable record")
 			continue
 		}
@@ -257,6 +228,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 	lightCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	hasLightMeasurement := false
+	dark, reference, calErr := readBiscuitALS(root)
 	for _, sensor := range [...]struct{ address, driver string }{{"29", "tsl258x"}, {"39", "tsl2540"}} {
 		address := sensor.address
 		devices, _ := filepath.Glob(filepath.Join(root, "/sys/bus/i2c/devices/*-00"+address))
@@ -273,7 +245,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 				continue
 			}
 			hasLightMeasurement = true
-			m, err := biscuitLight(path).measure(lightCtx)
+			m, err := (biscuitLight{path, dark, reference}).measure(lightCtx)
 			if err != nil {
 				fmt.Fprintf(&b, "%s light sample unavailable\n", name)
 				continue
@@ -283,7 +255,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 		}
 	}
 	if hasLightMeasurement {
-		writeDebugALSCalibration(&b, root)
+		writeDebugALSCalibration(&b, dark, reference, calErr)
 	}
 	b.WriteString("current kernel probe log:\n")
 	if kernelLog == nil {

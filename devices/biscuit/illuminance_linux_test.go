@@ -3,6 +3,7 @@ package biscuit
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +19,13 @@ import (
 
 func TestBiscuitIlluminanceEncryptedAPI(t *testing.T) {
 	drivers := t.TempDir()
+	factory := filepath.Join(drivers, biscuitALSProperty)
+	if err := os.MkdirAll(filepath.Dir(factory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(factory, []byte("ams_0_0=3,0.000,7 ams_400_0=20,210.000,8\x00"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	chip := filepath.Join(drivers, "tsl258x", "3-0029")
 	if err := os.MkdirAll(chip, 0700); err != nil {
 		t.Fatal(err)
@@ -33,12 +41,12 @@ func TestBiscuitIlluminanceEncryptedAPI(t *testing.T) {
 		}
 	}
 	write("illuminance0_input", "999\n")
-	if discoverLight(drivers).Supported() {
+	if discoverLight(drivers, drivers).Supported() {
 		t.Fatal("legacy kernel advertised illuminance")
 	}
 	const attr = "als_measurement"
 	write(attr, "invalid\n")
-	d := &biscuitControls{Proxy: bluetooth.New(managementRadio{}, bluetooth.Options{}), light: discoverLight(drivers)}
+	d := &biscuitControls{Proxy: bluetooth.New(managementRadio{}, bluetooth.Options{}), light: discoverLight(drivers, drivers)}
 	key, err := esphome.GeneratePSK()
 	if err != nil {
 		t.Fatal(err)
@@ -86,10 +94,12 @@ listing:
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
 		t.Fatal(err)
 	}
-	write(attr, fmt.Sprintf("2 17 %d %d 21 16 0\n", now.Nano()-100, now.Nano()))
+	// After dark offsets, (20 - 1.19*10) at gain × cycles 1000
+	// produces 315 millilux; 315 at the 210 reference gives 600 lx.
+	write(attr, fmt.Sprintf("3 17 %d %d 1000 23 17\n", now.Nano()-100, now.Nano()))
 	// The peer read timeout equals the poll interval; give the poll a head start.
 	time.Sleep(time.Second)
-	wantState(0.021, false)
+	wantState(600, false)
 	if err := os.Remove(filepath.Join(chip, attr)); err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +109,13 @@ listing:
 
 func TestBiscuitLightPrefersTSL2540(t *testing.T) {
 	drivers := t.TempDir()
+	factory := filepath.Join(drivers, biscuitALSProperty)
+	if err := os.MkdirAll(filepath.Dir(factory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(factory, []byte("ams_0_0=3,0,7 ams_400_0=345,298,219\x00"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var now unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
 		t.Fatal(err)
@@ -112,7 +129,7 @@ func TestBiscuitLightPrefersTSL2540(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	light := discoverLight(drivers)
+	light := discoverLight(drivers, drivers)
 	if !light.Supported() {
 		t.Fatal("no illuminance source")
 	}
@@ -120,8 +137,8 @@ func TestBiscuitLightPrefersTSL2540(t *testing.T) {
 	defer cancel()
 	light.Run(ctx, func() {
 		got, err := light.Snapshot()
-		if ctx.Err() == nil && (err != nil || got.Lux != 53) {
-			t.Errorf("expected TSL2540 reading: got %+v, %v", got, err)
+		if ctx.Err() == nil && (err != nil || math.Abs(got.Lux-71.1409396) > 1e-6) {
+			t.Errorf("expected factory-scaled TSL2540 reading: got %+v, %v", got, err)
 		}
 		cancel()
 	})
@@ -146,9 +163,37 @@ func TestBiscuitLightRejectsExpiredAcquisition(t *testing.T) {
 		if err := os.WriteFile(path, fmt.Appendf(nil, "1 0 %d %d 0 40 12\n", tc.start, tc.end), 0600); err != nil {
 			t.Fatal(err)
 		}
-		reading, err := biscuitLight(path).Read(t.Context())
+		reading, err := (biscuitLight{path: path}).Read(t.Context())
 		if (err == nil) != tc.valid || (tc.valid && reading.Lux != 0) {
 			t.Fatalf("acquisition %v: got %+v, %v", tc, reading, err)
+		}
+	}
+}
+
+func TestBiscuitLightRetainsEstimateWithoutFactoryReference(t *testing.T) {
+	root := t.TempDir()
+	factory := filepath.Join(root, biscuitALSProperty)
+	if err := os.MkdirAll(filepath.Dir(factory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "als_measurement")
+	if err := os.WriteFile(path, fmt.Appendf(nil, "3 1 %d %d 28305 17 0\n", now.Nano()-100, now.Nano()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []string{"", "ams_0_0=3,0,0 ams_400_0=311,0,46", "ams_0_0=3,0,0 ams_400_0=311,352,46 ams_400_0=311,400,46"} {
+		if record != "" {
+			if err := os.WriteFile(factory, []byte(record), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dark, reference, _ := readBiscuitALS(root)
+		reading, err := (biscuitLight{path, dark, reference}).Read(t.Context())
+		if err != nil || reading.Lux != 0.023 {
+			t.Fatalf("estimated lux with factory record %q: got %+v, %v", record, reading, err)
 		}
 	}
 }
