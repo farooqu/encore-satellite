@@ -183,6 +183,59 @@ func debugHostSeed() ([]byte, error) {
 
 var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|tsl258[34x]|\b[0-9]+-00(?:29|39)\b`)
 
+var debugALSPoint = regexp.MustCompile(`^ams_(0|400)_0=([0-9]{1,5}),([0-9]{1,10}(?:\.[0-9]{1,9})?)(?:,([0-9]{1,5}))?$`)
+
+func writeDebugALSCalibration(b *strings.Builder, root string) {
+	const label = "TSL2584TSV factory calibration"
+	const limit = 1024
+	f, err := os.Open(filepath.Join(root, "/sys/firmware/devicetree/base/idme/alscal/value"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintln(b, label+": property absent")
+		} else {
+			fmt.Fprintln(b, label+": property unreadable")
+		}
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		fmt.Fprintln(b, label+": property unreadable")
+		return
+	}
+	var points [2][]string
+	var seen [2]bool
+	for _, field := range strings.Fields(strings.TrimRight(string(data), "\x00")) {
+		key, _, _ := strings.Cut(field, "=")
+		var i int
+		switch key {
+		case "ams_0_0":
+		case "ams_400_0":
+			i = 1
+		default:
+			continue
+		}
+		if seen[i] {
+			points[i] = nil
+		} else {
+			points[i] = debugALSPoint.FindStringSubmatch(field)
+		}
+		seen[i] = true
+	}
+	for i, point := range points {
+		fmt.Fprintf(b, "%s %d lx target:", label, i*400)
+		if point == nil || (i == 0 && point[4] == "") {
+			fmt.Fprintln(b, " no usable record")
+			continue
+		}
+		fmt.Fprintf(b, " ch0=%s stored_value=%s", point[2], point[3])
+		if point[4] != "" {
+			fmt.Fprintf(b, " ch1=%s", point[4])
+		}
+		fmt.Fprintln(b)
+	}
+}
+
 func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 	var b strings.Builder
 	for _, path := range []string{"/proc/sys/kernel/osrelease", "/proc/version", "/proc/sys/kernel/random/boot_id", "/run/encore/slot", "/etc/encore-display-version"} {
@@ -203,6 +256,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 	// Bound the entire light snapshot, even if multiple I²C buses have one.
 	lightCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	hasTSL2584Measurement := false
 	for _, sensor := range [...]struct{ address, driver string }{{"29", "tsl258x"}, {"39", "tsl2540"}} {
 		address := sensor.address
 		devices, _ := filepath.Glob(filepath.Join(root, "/sys/bus/i2c/devices/*-00"+address))
@@ -218,6 +272,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 			if filepath.Base(driver) != sensor.driver || err != nil || !info.Mode().IsRegular() {
 				continue
 			}
+			hasTSL2584Measurement = hasTSL2584Measurement || address == "29"
 			m, err := biscuitLight(path).measure(lightCtx)
 			if err != nil {
 				fmt.Fprintf(&b, "%s light sample unavailable\n", name)
@@ -226,6 +281,9 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 			fmt.Fprintf(&b, "%s light sample: seq=%d start_ns=%d end_ns=%d lux=%g ch0=%d ch1=%d\n",
 				name, m.seq, m.start, m.end, m.reading.Lux, m.channel0, m.channel1)
 		}
+	}
+	if hasTSL2584Measurement {
+		writeDebugALSCalibration(&b, root)
 	}
 	b.WriteString("current kernel probe log:\n")
 	if kernelLog == nil {
