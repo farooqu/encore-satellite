@@ -43,7 +43,7 @@ command returns that fixed report; reopen the window at each room-light level
 to capture a new sample. Compare raw counts even if Home Assistant remains at
 zero. A binding alone does not qualify the lux path.
 
-For TSL2584TSV, the paired report also checks the bootloader's `idme/alscal`
+For either supported sensor, the paired report checks the bootloader's `idme/alscal`
 device-tree property. It prints only numeric fields from the 0 and 400 lx
 factory records, or reports why no record is available. The stored reference
 value has no implied unit in this report. It does not change the lux estimate

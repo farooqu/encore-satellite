@@ -186,7 +186,7 @@ var debugProbeLine = regexp.MustCompile(`(?i)tsl2540|tsl258[34x]|\b[0-9]+-00(?:2
 var debugALSPoint = regexp.MustCompile(`^ams_(0|400)_0=([0-9]{1,5}),([0-9]{1,10}(?:\.[0-9]{1,9})?)(?:,([0-9]{1,5}))?$`)
 
 func writeDebugALSCalibration(b *strings.Builder, root string) {
-	const label = "TSL2584TSV factory calibration"
+	const label = "Light sensor factory calibration"
 	const limit = 1024
 	f, err := os.Open(filepath.Join(root, "/sys/firmware/devicetree/base/idme/alscal/value"))
 	if err != nil {
@@ -256,7 +256,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 	// Bound the entire light snapshot, even if multiple I²C buses have one.
 	lightCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	hasTSL2584Measurement := false
+	hasLightMeasurement := false
 	for _, sensor := range [...]struct{ address, driver string }{{"29", "tsl258x"}, {"39", "tsl2540"}} {
 		address := sensor.address
 		devices, _ := filepath.Glob(filepath.Join(root, "/sys/bus/i2c/devices/*-00"+address))
@@ -272,7 +272,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 			if filepath.Base(driver) != sensor.driver || err != nil || !info.Mode().IsRegular() {
 				continue
 			}
-			hasTSL2584Measurement = hasTSL2584Measurement || address == "29"
+			hasLightMeasurement = true
 			m, err := biscuitLight(path).measure(lightCtx)
 			if err != nil {
 				fmt.Fprintf(&b, "%s light sample unavailable\n", name)
@@ -282,7 +282,7 @@ func debugSnapshot(ctx context.Context, root string, kernelLog []byte) string {
 				name, m.seq, m.start, m.end, m.reading.Lux, m.channel0, m.channel1)
 		}
 	}
-	if hasTSL2584Measurement {
+	if hasLightMeasurement {
 		writeDebugALSCalibration(&b, root)
 	}
 	b.WriteString("current kernel probe log:\n")
